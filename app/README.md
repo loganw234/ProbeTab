@@ -202,7 +202,8 @@ files in `test/`; tsc does both when it builds the rehearsal.
 ## The published site
 
 [.github/workflows/pages.yml](../.github/workflows/pages.yml) publishes five
-things to GitHub Pages, laid out as this folder is:
+things to GitHub Pages, at [probetab.com](https://probetab.com/), laid out as
+this folder is:
 
 - `index.html`, the landing page;
 - `bench/`, the bench page and its rehearsal;

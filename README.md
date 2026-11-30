@@ -17,6 +17,10 @@ rest are read from Vernier's manual, and marked unverified until a LabPro
 confirms them. [docs/phase0.md](docs/phase0.md) is Phase 0's runbook; some of
 its steps are still to come.
 
+**The site,** [probetab.com](https://probetab.com/), says what ProbeTab is, and
+that it is not ready for classrooms yet. It also holds the bench page and its
+rehearsal, for testers. [app/README.md](app/README.md) says what it publishes.
+
 ## The authority
 
 When two things in this project disagree about how a LabPro behaves, **the
