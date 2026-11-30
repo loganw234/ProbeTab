@@ -1,7 +1,9 @@
 # protocol/fixtures/
 
 Hand-written traces: the lead's model of what passes between a host and a
-LabPro, written from the manual before any LabPro was connected. There are three:
+LabPro. The first three were written from the manual before any LabPro was
+connected. The last two were written after the bench session of 2026-11-27,
+with the replies copied from two of its recordings. There are five:
 
 - `status-request.trace`: Command 7 and its reply, as page 46 shows them;
 - `ch1-reading.trace`: CH1 read as the bench script's `--read-ch1` does it.
@@ -14,6 +16,23 @@ LabPro, written from the manual before any LabPro was connected. There are three
     reading of 12 readings, with Command 7 after the 10th;
   - every transfer copied from the two fixtures above, so it models what they
     model.
+- `stored-run.trace`: the bench script's `--stored 11 --sample-time 0.1`, from
+  its first Command 7 to the exit path's last reply.
+  - the guard and Command 1 as `--read-ch1` makes them, Command 3, Command 7
+    twice, then `g` and a carriage return and its one list of 11 values;
+  - the exit path: the abort, Command 7, Command 0, Command 7;
+  - the replies are the bytes of `2026-11-27-trial-stored.trace`, packet for
+    packet, except that the Command 7 that recording sent after `g` is left
+    out, as the script sends none there.
+- `realtime-run.trace`: the bench script's `--realtime --sample-time 0.5 --for
+  5`, in the same way.
+  - Command 3, Command 7 answered before the first sample, ten samples one to a
+    packet with no `g`, then the same exit path;
+  - the replies are the bytes of `2026-11-27-trial-realtime.trace`, packet for
+    packet.
+- Their times are placeholders, not the recordings' times. They model one run
+  each, on one unit and one host: the recordings are the evidence, and these
+  are the lead's model of them.
 
 Tests, and the bench page's rehearsal, use them in place of a device:
 

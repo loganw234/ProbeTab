@@ -58,7 +58,7 @@ FIXTURES_PREAMBLE = """\
 // `python tools/generate.py`. `python tools/check.py` fails while this file differs from
 // what the generator makes, and loads it through Node to compare it with the fixtures.
 //
-// A fixture is the lead's model of a LabPro, written from the manual; it is not evidence.
+// A fixture is the lead's model of a LabPro, written from the manual or from a recording; it is not evidence.
 // Each transfer's bytes are written as a trace writes them: two-digit hex, one space apart.
 
 export interface FixtureTransfer {

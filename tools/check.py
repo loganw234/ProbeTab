@@ -1755,7 +1755,7 @@ def plant_bench_resetting_a_busy_unit(root, files, ctx):
 
 def plant_discard_resetting_a_busy_unit(root, files, ctx):
     edit(root, BENCH + "labpro_bench.py", r"if name not in RESETTABLE:", "if name not in RESETTABLE and not discard:",
-         within="def read_ch1")
+         within="def prepare_ch1")
     return files
 
 
@@ -1856,6 +1856,64 @@ def plant_bench_losing_the_trace_to_an_error(root, files, ctx):
     """main writes the trace only when phase0 returns, as it did before the finally."""
     edit(root, BENCH + "labpro_bench.py", r"    try:\n        phase0\(facts, args, backend, say, run\)\n    finally:\n",
          "    phase0(facts, args, backend, say, run)\n    if True:\n", within="    run = Run()")
+    return files
+
+
+def plant_own_run_not_aborted(root, files, ctx):
+    """The exit path is skipped: a run of the script's own is left collecting on every exit."""
+    edit(root, BENCH + "labpro_bench.py", r"            if self\.attempted:", "            if False:",
+         within="    def go(self)")
+    return files
+
+
+def plant_exit_path_before_command_3(root, files, ctx):
+    """The exit path also follows the guard, so a unit found armed or busy on arrival is aborted and reset."""
+    edit(root, BENCH + "labpro_bench.py",
+         r"    prepare_ch1\(session, first, args\.discard, say, args\.operation, args\.order\)\n"
+         r"    Collection\(session, args, say, run\)\.go\(\)",
+         "    own = Collection(session, args, say, run)\n    try:\n        prepare_ch1(session, first, args.discard, "
+         "say, args.operation, args.order)\n    finally:\n        own.finish()\n    own.go()",
+         within="def collect(")
+    return files
+
+
+def plant_drain_without_packet_bound(root, files, ctx):
+    edit(root, BENCH + "labpro_bench.py", r"self\.stream\.read\(DRAIN_SECONDS, DRAIN_PACKETS,",
+         "self.stream.read(DRAIN_SECONDS, 10 ** 9,", within="    def path(self)")
+    return files
+
+
+def plant_points_past_the_bound_taken(root, files, ctx):
+    edit(root, BENCH + "labpro_bench.py", r"if not WHOLE\.fullmatch\(args\.stored\) or not 1 <= int\(args\.stored\) <= limit:",
+         "if not WHOLE.fullmatch(args.stored):", within="def collection_range_problem")
+    return files
+
+
+def plant_run_past_ten_minutes_taken(root, files, ctx):
+    edit(root, BENCH + "labpro_bench.py", r"if length > MAX_RUN_SECONDS:", "if False:",
+         within="def collection_range_problem")
+    return files
+
+
+def plant_sample_time_sent_as_a_float(root, files, ctx):
+    edit(root, BENCH + "labpro_bench.py", r"self\.args\.sample_time, count", "float(self.args.sample_time), count",
+         within="    def command_3")
+    return files
+
+
+def plant_stream_keeping_what_follows_a_carriage_return(root, files, ctx):
+    edit(root, BENCH + "labpro_bench.py", r'self\.buffer = self\.buffer\.lstrip\(b"\\n\\x00"\)',
+         "self.buffer = self.buffer", within="    def cut(self, handle)")
+    edit(root, BENCH + "labpro_bench.py", r'self\.buffer = rest\.lstrip\(b"\\n\\x00"\)', "self.buffer = rest",
+         within="    def cut(self, handle)")
+    return files
+
+
+def plant_handlers_restored_before_the_trace(root, files, ctx):
+    """main puts the signal handlers back before it writes the trace, so a signal can stop the write."""
+    edit(root, BENCH + "labpro_bench.py", r"        if run\.transfers:\n            digest = write_trace\(",
+         "        restore_signals(saved)\n        if run.transfers:\n            digest = write_trace(",
+         within="    run = Run()")
     return files
 
 
@@ -2071,6 +2129,22 @@ CONTROLS = [
      "test_every_is_bounded_and_for_is_not"),
     ("bench", "the bench script losing the trace to an error it does not name",
      plant_bench_losing_the_trace_to_an_error, "test_an_unnamed_error_keeps_the_trace_and_goes_on"),
+    ("bench", "a run of the script's own left collecting on an exit", plant_own_run_not_aborted,
+     "test_the_normal_end_aborts_drains_and_resets"),
+    ("bench", "the exit path taken before Command 3, so that a run found on arrival is aborted",
+     plant_exit_path_before_command_3, "test_a_unit_found_armed_or_busy_is_sent_nothing_after_the_command_7_that_found_it"),
+    ("bench", "the drain without its packet bound", plant_drain_without_packet_bound,
+     "test_the_drain_ends_by_its_packet_bound_against_a_stream_that_never_goes_quiet"),
+    ("bench", "the signal handlers put back before the trace is written", plant_handlers_restored_before_the_trace,
+     "test_the_signals_stay_ignored_until_the_trace_is_written"),
+    ("bench", "points past the bound taken", plant_points_past_the_bound_taken,
+     "test_points_out_of_range_or_not_whole_are_refused"),
+    ("bench", "a run past 10 minutes taken", plant_run_past_ten_minutes_taken,
+     "test_a_run_past_ten_minutes_is_refused_and_one_of_ten_minutes_is_not"),
+    ("bench", "the sample time sent as a float", plant_sample_time_sent_as_a_float,
+     "test_the_sample_time_is_sent_as_typed"),
+    ("bench", "the stream reader keeping what follows a carriage return", plant_stream_keeping_what_follows_a_carriage_return,
+     "test_the_line_feed_and_zero_bytes_after_a_carriage_return_are_dropped"),
     ("bench", "the converter taking times that decrease", plant_converter_taking_decreasing_times,
      "test_times_that_decrease_are_refused"),
     ("bench", "the converter taking bytes that are not a trace's hex", plant_converter_taking_any_bytes,

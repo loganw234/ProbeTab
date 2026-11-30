@@ -53,9 +53,9 @@ Rules for placing a row:
 - **Where reading a fact depends on another the bench has not settled,** the
   row names it, and is "bears on".
 
-**One limit on the USB rows.** `bulk_pair` (`labpro_bench.py:230-262`) checks
+**One limit on the USB rows.** `bulk_pair` (`labpro_bench.py:353-385`) checks
 the endpoints before the descriptors are read. A unit that fails the check
-makes no transfer, so the script writes no trace (`labpro_bench.py:687`). So the
+makes no bulk transfer, so the script writes no trace (`labpro_bench.py:1405-1410`). So the
 `usb.` rows settle the true case only. A false one leaves a refusal on the
 screen, which is not evidence.
 

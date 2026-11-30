@@ -24,8 +24,13 @@ The bench script for Phase 0 with a LabPro, and its tests.
     ([ch1-0v](../../protocol/traces/2026-11-25-ch1-0v.trace)), for a cause not
     settled. The model is off unless a test asks, so a replayed recording is
     never rewritten.
-- [test_bench.py](test_bench.py) and [test_ch1.py](test_ch1.py) run the script
-  against the fake. The gate's `bench` check runs them.
+- [test_bench.py](test_bench.py), [test_ch1.py](test_ch1.py) and
+  [test_collect.py](test_collect.py) run the script against the fake. The
+  gate's `bench` check runs them.
+  - **When a test asks,** the fake also keeps a test's clock, calls a function
+    at each read, answers with an endless stream after a chosen write, makes a
+    write time out or be taken in part, and lists every write attempted. Each is
+    off unless asked, for the reason above.
 - **The browser bench page's Python side:**
   - [serve.py](serve.py) serves the page to this computer alone.
   - [from_browser.py](from_browser.py) writes a trace from the record the page
@@ -34,8 +39,14 @@ The bench script for Phase 0 with a LabPro, and its tests.
     copies of the script's constants to the script's own.
 - [requirements.txt](requirements.txt) pins pyusb by version and hash.
 
-Every value about the LabPro comes from `protocol/labpro-facts.toml`, and each
-refusal names the fact it rests on.
+Every value about the LabPro comes from `protocol/labpro-facts.toml`, but two
+counts that no fact holds yet:
+- a reply to Command 9 holds one value, as
+  [ch1-9v](../../protocol/traces/2026-11-25-ch1-9v.trace) shows;
+- a real-time sample holds `SAMPLE_VALUES`, two, as
+  [trial-realtime](../../protocol/traces/2026-11-27-trial-realtime.trace) shows.
+
+Each refusal names the fact it rests on, where there is one.
 
 ## Setting up
 
@@ -133,8 +144,8 @@ with Command 7 checked every tenth reading.
   and `-0.5` pass, and `1e3`, `.5` and `1,5` do not. They are the operator's
   record, not the LabPro's. For a negative number, write it with an equals sign,
   as `--applied=-0.5`.
-- **The four options above go only with `--read-ch1`,** and are refused
-  without it. A number that does not fit is refused before any device is opened.
+- **The four options above go only with `--read-ch1`** or with `--stored` or
+  `--realtime` (the last section's), and are refused without one. A number that does not fit is refused before any device is opened.
 - **The state line.** After its first Command 7, every run prints one line,
   such as `state: idle; QuickSetup flag clear; unretrieved-data flag clear`
   (page 45). The runbook's steps 2 and 6 go on only by it. Without `--read-ch1`,
@@ -150,6 +161,128 @@ by Ctrl-C or by an error the script does not name. Such an error then goes on
 with its traceback. In each case the script writes the transfers it made. When
 it made none, as when it stops before the first Command 7, there is no trace
 to write.
+
+## The LabPro's own collection
+
+On a LabPro, stored or real time, on CH1:
+
+    .venv/bin/python tools/bench/labpro_bench.py --out stored.trace --stored 11 --sample-time 0.1
+    .venv/bin/python tools/bench/labpro_bench.py --out rt.trace --realtime --sample-time 0.5 --for 5
+
+**Before Command 3,** both take `--read-ch1`'s first steps, as they are above:
+the guard, the reset, Command 1 for CH1 and Command 7 with error 0.
+- `--discard`, `--operation`, `--order`, `--applied` and `--meter` work with
+  them as with `--read-ch1`. `--every` and `--readings` do not.
+- An armed or busy unit is refused, `--discard` or not, and nothing is sent
+  after the Command 7 that found it.
+
+**`--stored POINTS --sample-time S`:**
+1. Command 3 with S, POINTS and `collection.trigger_immediate`. From the moment
+   it is attempted, the run is the script's own.
+2. Command 7, read through the stream reader. A non-zero error is recorded, and
+   the run goes on.
+3. A wait of POINTS x S and `STORED_MARGIN`, 1 s, counted from Command 3. In
+   `2026-11-27-trial-stored.trace`, `g` went 0.88 s past POINTS x S and was
+   answered in 16 ms.
+4. Command 7 once, its state printed. The script does not wait for done: in
+   that recording the unit read busy 1.94 s after Command 3, and done was first
+   seen after `g`.
+5. `g` and a carriage return, and its one reply: a braced list of POINTS values.
+6. The exit path.
+
+**`--realtime --sample-time S --for SECONDS`:**
+1. Command 3 with S, `collection.realtime_points` and
+   `collection.trigger_immediate`.
+2. Command 7, its reply picked out by its form from whatever else comes. A
+   sample that comes before it is kept as a sample.
+3. Samples as they come, until SECONDS have passed since Command 3. Each is one
+   braced list of two values, CH1's and the time since the sample before, and
+   is printed with its arrival time since Command 3.
+4. The exit path.
+
+**The exit path** follows every way out of a run of the script's own: the
+normal end, a refusal, Ctrl-C, SIGHUP and SIGTERM where the host has them, an
+error the script does not name, a broken pipe on printing, and a Command 3
+whose write failed or was taken in part. In order:
+1. the abort, Command 6 with `system_setup.abort_sampling`, before anything is
+   printed;
+2. the drain: reading until 2 s pass with nothing, 10 s pass in all, or 64
+   packets come. What comes is recorded and printed, and not refused;
+3. Command 7;
+4. Command 0, if the unit is not idle, holds data not yet retrieved, or could
+   not be read. Piece 0's script reset a done unit too, and this does;
+5. Command 7 again after that reset, read again while the unit is initializing
+   or self-testing, or draws no reply;
+6. if the unit is still not idle, or still cannot be read, the script says so,
+   and that recovery is the owner's: page 79's 5-second Start/Stop hold, or a
+   power-cycle.
+
+If Command 7 shows an idle unit with nothing unretrieved at step 3, no reset is
+sent, and so there is no step 5.
+
+From the path's start until the trace is written, Ctrl-C, SIGHUP and SIGTERM
+are ignored, so that no signal can cut the path short or stop the trace being
+written. `main` puts back the handlers it found, as its last step. A printed
+line that meets a closed pipe ends the run by the same path, and nothing more is
+printed. A run that ends at its bound and drains clean exits 0. A failed abort,
+a drain that ended at its bound, or a unit left not idle is printed as `exit
+path: ...` and exits 1.
+
+**The inputs,** each refused before any device is opened:
+- POINTS is a whole number from 1 to the lower of `buffer.points` and
+  `collection.max_points`, 12,000 now.
+- S is a plain number, as `--applied` is, from `collection.sample_time_min` to
+  `collection.sample_time_max`. It is sent as typed, so `0.10` goes out as
+  `0.10`.
+- A run lasts at most `MAX_RUN_SECONDS`, 600 s: `--for` for real time, and
+  POINTS x S for a stored run. The bound is this project's, not the LabPro's.
+- `--form` must be `s-cr`, the only framing recorded for Command 3 and the
+  abort.
+- `--timeout-ms` must be at least 1, because libusb takes a 0 as a read that
+  never times out. After Command 3, a read waits at most what its phase has
+  left, never longer than `--timeout-ms`, and never less than 1 ms.
+- The combinations:
+  - each mode excludes the other, and `--read-ch1`;
+  - `--realtime` needs `--sample-time` and `--for`;
+  - `--stored` needs `--sample-time`, and takes neither `--for` nor
+    `--readings`;
+  - `--sample-time` needs one of the two modes.
+- The trace's note ends with the mode and its parameters as typed, such as
+  `stored run: --stored 11 --sample-time 0.1`. `--for` is written as the script
+  read it.
+
+**The stream reader** reads packets as they come, joins them, cuts records at
+the reply terminator and keeps what follows each cut for the next record. It
+drops the line feed and the zero bytes after a carriage return. `read_reply`
+stays for the commands before Command 3. Each reading is bounded in seconds and
+in packets:
+- **Command 7's reply after Command 3:** 5 s and 64 packets. It came 0.35 s
+  after Command 3 in each recording.
+- **A stored reply** of POINTS values: the packets its values need (14 bytes
+  each, from the number form, the separator and a space), with 16 bytes for its
+  braces and end, and 4 more; and 5 s and 0.1 s a packet. For 12,000 values that
+  is some 2,630 packets. The packets of a reply came 10 to 14 ms apart.
+- **A real-time run:** twice what S allows in SECONDS, and 16 more, for all its
+  packets, and never more than `REALTIME_PACKET_CEILING`, 100,000, whatever S
+  is. A run that reaches either is refused, by name, and the exit path follows.
+  A 600 s run at 0.002 s would reach the ceiling. The ladder's 10 s runs would
+  not.
+- **The drain:** 2 s of quiet, 10 s, or 64 packets.
+
+**Limits, stated:**
+- The fixtures are the lead's model, built from one run of each mode on one unit
+  and one host, and the tests replay them. No Python 3.11 has run the tests
+  here; the Mac runs 3.11.16.
+- The stored margin is a guess beyond a run of 1.1 s and 11 points, which is all
+  any recording shows. A `g` reply that has not begun within one read's wait is
+  refused, and the exit path then aborts the run, so its points are lost.
+- A sample that comes between the packets of Command 7's reply cannot be
+  separated from it: the two join at the first carriage return, and the script
+  refuses that record by name. At faster rates the ladder will show whether it
+  happens.
+- No recording shows a rate faster than 2 samples a second, a second `g`, or what
+  comes after the abort at a fast rate.
+- A stored run's times, by a second `g`, are not read.
 
 ## From the browser
 
