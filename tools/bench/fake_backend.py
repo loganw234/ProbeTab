@@ -22,8 +22,20 @@ A fixture is the lead's model of a LabPro, so a test that passes against one
 says the script agrees with that model, not with a LabPro. A recording from
 the bench can be replayed the same way.
 
-One thing it can do beyond replaying, when asked to with command_1_errors: set
-the error register. See CHANNEL_ROWS and FakeLabPro.error. That is the fake's own
+Things it can do beyond replaying, each off unless a test asks, so that a replay of a
+recording is never rewritten:
+  - command_1_errors: set the error register (below);
+  - clock, read_seconds: advance a test's clock (an object with advance(seconds)) by what a
+    timed-out read waited, and by read_seconds (a number, or a function of the bytes read) for
+    each packet read, so that a phase bounded in seconds ends without spinning;
+  - on_read: call a function at the start of every read, as a signal's source in a test;
+  - flood, flood_after_write, flood_ceiling: after the write with that number (counted from 1), a
+    read with no IN next returns flood, one packet, until the next write; past flood_ceiling
+    packets it sets overran and raises, so that a bound a control removed fails its test quickly;
+  - fail_writes, take_at: the writes with those numbers time out before they are taken, or are
+    taken in part (a dict from number to bytes taken);
+  - sent: every write attempted, in order, as bytes, whether the fake took it or not.
+The error register is the first of these. See CHANNEL_ROWS and FakeLabPro.error. That is the fake's own
 model of a LabPro, and the real unit's code differs (see CHANNEL_ROWS), so it is
 off unless a test asks, and a replay of a recording never has a reply rewritten.
 
@@ -88,7 +100,14 @@ class FakeLabPro(usb.backend.IBackend):
                  in_address=IN_ADDRESS, out_address=OUT_ADDRESS, configured=True, kernel_driver=False,
                  take=None, write_timeout=False, read_error=None, unsupported=None,
                  manufacturer=None, product=None, serial=None, short_device=False, short_configuration=False,
-                 bad_total=False, interrupt_at=None, interruption=KeyboardInterrupt, command_1_errors=False):
+                 bad_total=False, interrupt_at=None, interruption=KeyboardInterrupt, command_1_errors=False,
+                 clock=None, read_seconds=0, on_read=None, flood=None, flood_after_write=None,
+                 flood_ceiling=1000, fail_writes=(), take_at=None):
+        self.clock, self.read_seconds, self.on_read = clock, read_seconds, on_read
+        self.flood, self.flood_after_write, self.flood_ceiling = flood, flood_after_write, flood_ceiling
+        self.flooding, self.flooded, self.overran = False, 0, False
+        self.fail_writes, self.take_at = set(fail_writes), dict(take_at or {})
+        self.writes, self.sent = 0, []
         self.command_1_errors = command_1_errors  # model the error register, as the comment on CHANNEL_ROWS says
         self.error = 0                      # the error register the model holds
         self.short_configuration = short_configuration  # the configuration's first, 9-byte read gives 8
@@ -251,9 +270,14 @@ class FakeLabPro(usb.backend.IBackend):
     def bulk_write(self, dev_handle, ep, intf, data, timeout):
         sent = bytes(data)
         self.timeouts.append(("OUT", timeout))
+        self.writes += 1
+        self.sent.append(sent)
+        self.flooding = False
+        if self.writes == self.flood_after_write:
+            self.flooding = True
         if usb.util.endpoint_direction(ep) != usb.util.ENDPOINT_OUT:
             raise Mismatch(f"the script wrote {sent.hex(' ')} to {ep:#04x}, an IN endpoint")
-        if self.write_timeout:
+        if self.write_timeout or self.writes in self.fail_writes:
             raise usb.core.USBTimeoutError(f"timed out after {timeout} ms: the fake takes no write")
         if not self.transfers or self.transfers[0][0] != "OUT":
             after = "nothing more" if not self.transfers else f"an IN of {len(self.transfers[0][2])} bytes"
@@ -264,6 +288,8 @@ class FakeLabPro(usb.backend.IBackend):
         self.transfers.pop(0)
         if self.command_1_errors:
             self.model_error(sent)
+        if self.writes in self.take_at:
+            return min(self.take_at[self.writes], len(sent))
         return len(sent) if self.take is None else min(self.take, len(sent))
 
     def model_error(self, sent):
@@ -319,6 +345,8 @@ class FakeLabPro(usb.backend.IBackend):
     def bulk_read(self, dev_handle, ep, intf, buff, timeout):
         self.timeouts.append(("IN", timeout))
         self.reads += 1
+        if self.on_read is not None:
+            self.on_read(self.reads)
         if self.reads == self.interrupt_at:
             raise self.interruption
         if usb.util.endpoint_direction(ep) != usb.util.ENDPOINT_IN:
@@ -328,7 +356,17 @@ class FakeLabPro(usb.backend.IBackend):
                            f"is {self.packet_size(ep)}")
         if self.read_error is not None:
             raise self.read_error
+        if (not self.transfers or self.transfers[0][0] != "IN") and self.flooding:
+            self.flooded += 1
+            if self.flooded > self.flood_ceiling:
+                self.overran = True
+                raise Mismatch(f"the endless stream ran past its ceiling of {self.flood_ceiling} packets")
+            buff[:len(self.flood)] = array.array("B", self.flood)
+            self.advance(self.flood)
+            return len(self.flood)
         if not self.transfers or self.transfers[0][0] != "IN":
+            if self.clock is not None:
+                self.clock.advance(timeout / 1000)
             raise usb.core.USBTimeoutError(f"timed out after {timeout} ms: {self.name} has no IN next")
         data = self.transfers[0][2]
         if len(data) > len(buff):
@@ -336,4 +374,10 @@ class FakeLabPro(usb.backend.IBackend):
                            f"the script asked for")
         self.transfers.pop(0)
         buff[:len(data)] = array.array("B", data)
+        self.advance(data)
         return len(data)
+
+    def advance(self, data):
+        """Moves the test's clock on by what one packet took to come, when a test gave a clock."""
+        if self.clock is not None:
+            self.clock.advance(self.read_seconds(data) if callable(self.read_seconds) else self.read_seconds)

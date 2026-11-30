@@ -6,6 +6,10 @@
                                        [--operation OPERATION] [--order ORDER]
                                        [--applied VOLTS] [--meter VOLTS]
                                        [--every SECONDS [--readings N] [--for SECONDS]]]
+    python tools/bench/labpro_bench.py --out PATH --stored POINTS --sample-time S [--discard]
+                                       [--operation OPERATION] [--order ORDER] [--applied VOLTS] [--meter VOLTS]
+    python tools/bench/labpro_bench.py --out PATH --realtime --sample-time S --for SECONDS [--discard]
+                                       [--operation OPERATION] [--order ORDER] [--applied VOLTS] [--meter VOLTS]
 
 By default it finds the one USB device with the LabPro's vendor and product IDs
 and sends it Command 7, the status request, and no other command. It never
@@ -42,11 +46,53 @@ first (protocol/REFERENCE.md, question 5).
 the meter's reading, each a plain number of volts: an optional minus sign, digits,
 and optionally a point and more digits, at most NUMBER_LENGTH characters. They are
 the operator's record, not the LabPro's, and are written into the trace's note
-exactly as typed. All four options are refused without --read-ch1, and a number
-that does not fit is refused before any device is opened.
+exactly as typed. All four options are refused without --read-ch1 (--applied and
+--meter also go with --stored and --realtime), and a number that does not fit is
+refused before any device is opened.
 --every then reads Command 9 in mode 0 at that interval, of at most
 MAX_EVERY seconds, until --readings readings or --for seconds, with Command 7
 checked every ERROR_EVERY readings.
+
+--stored and --realtime are the LabPro's own collection on CH1, after the same guard,
+reset and Command 1 as --read-ch1 (each takes --discard, --operation, --order,
+--applied and --meter as --read-ch1 does, and none takes --every or --readings). Both
+need --sample-time S, the seconds between samples, a plain number sent exactly as typed,
+from collection.sample_time_min to collection.sample_time_max. Both are refused with any
+--form but s-cr, the only framing recorded for Command 3 and the abort, and with
+--timeout-ms 0, which libusb reads as no limit. A run lasts at most MAX_RUN_SECONDS,
+the project's bound and not the LabPro's. Every refusal of these options comes before any
+device is opened.
+  --stored POINTS: POINTS is a whole number from 1 to the lower of buffer.points and
+    collection.max_points. The script sends Command 3 with S, POINTS and
+    collection.trigger_immediate, reads Command 7, waits POINTS x S and STORED_MARGIN
+    seconds, reads Command 7 once (it does not wait for done), then sends the data request
+    g and a carriage return and reads its one reply: a braced list of POINTS values.
+  --realtime --for SECONDS: SECONDS is at most MAX_RUN_SECONDS. The script sends Command 3
+    with S, collection.realtime_points and collection.trigger_immediate, reads Command 7
+    picked out of whatever else comes, then reads the samples as they come until SECONDS
+    have passed since Command 3. A sample is a braced list of two values: CH1's, and the
+    time since the sample before. Each is printed with its arrival time since Command 3.
+Once Command 3 has been attempted, whether its write went through whole or failed, the run
+is the script's own, and every exit takes one path: the normal end, a refusal, Ctrl-C,
+SIGHUP or SIGTERM (where the host has them), an error the script does not name, a broken
+pipe on printing. The path, in order:
+    the abort, Command 6 with system_setup.abort_sampling, sent before anything is
+        printed (a failed write is recorded, and the path goes on);
+    the drain: reading until DRAIN_QUIET_SECONDS pass with nothing, DRAIN_SECONDS pass in
+        all, or DRAIN_PACKETS packets come; what comes is recorded and printed;
+    Command 7;
+    Command 0, if the unit is not idle, holds data not yet retrieved, or could not be
+        read (no reply, or a reply that could not be placed);
+    Command 7 again after that reset, read again while the unit is initializing or
+        self-testing, or draws no reply;
+    if the unit is still not idle, or still cannot be read, the script says so, and that
+        recovery is the owner's: page 79's 5-second Start/Stop hold, or a power-cycle.
+From the path's start until the trace is written, Ctrl-C, SIGHUP and SIGTERM are ignored,
+and nothing in the path raises out of it. Before Command 3 is attempted, only the guard
+holds: a unit found armed or busy is refused, --discard or not, and nothing is sent after
+the Command 7 that found it. What comes after Command 3 is read by a stream reader that
+keeps what follows each carriage return and drops the line feed and zero bytes after it;
+every phase of it is bounded in seconds and in packets.
 
 pyusb and libusb also make standard USB requests of the device on the
 script's behalf: they read its descriptors and which configuration is active,
@@ -81,8 +127,9 @@ LIB is a libusb library to load by its path, for a host where pyusb finds none
 by itself. pyusb 1.3.1 already looks in /opt/homebrew/lib on Apple Silicon.
 
 Exit status: 0 when every reply was recognised, 1 when anything was refused or
-differed from the manual, or the run was stopped, 2 when the command line is
-wrong.
+differed from the manual, or the run was stopped, or the exit path of a run of its
+own met trouble (a failed abort, a drain that never went quiet, a unit left not idle),
+2 when the command line is wrong. A run that ends at its bound and drains clean exits 0.
 tools/bench/README.md says how to set it up and run it.
 """
 import argparse
@@ -91,9 +138,12 @@ import hashlib
 import math
 import platform
 import re
+import signal
 import sys
 import time
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -126,6 +176,45 @@ OPERATIONS = {"auto-id": "channel.operation_auto_id", "voltage": "channel.operat
 ORDERS = ("channel-first", "operation-first")
 NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")  # --applied and --meter: ASCII digits only, no sign but minus
 NUMBER_LENGTH = 12
+WHOLE = re.compile(r"[0-9]+")  # --stored's POINTS: ASCII digits only
+
+# The script's own choices for a run of its own (--stored and --realtime). None is a LabPro value: each
+# is a bound or a margin this project chose, and says why. Every value about the LabPro is a fact.
+MAX_RUN_SECONDS = 600       # the longest run, 10 minutes: this project's bound, not the LabPro's
+STATUS_SECONDS = 5.0        # the longest wait for Command 7's reply after Command 3: it came 0.35 s after in
+                            # each of the three recordings of 2026-11-27, so this is some 14 times that
+STATUS_PACKETS = 64         # the most packets read while waiting for it: its reply is 4 packets, and the
+                            # rest is room for what comes first or between (real time's samples, trap 7)
+DRAIN_QUIET_SECONDS = 2.0   # the drain ends after this long with nothing, as the plan's piece 0 had it: the
+                            # abort drew nothing in 2.1 to 2.2 s in each recording
+DRAIN_SECONDS = 10.0        # or after this long in all
+DRAIN_PACKETS = 64          # or after this many packets, whichever comes first
+STORED_MARGIN = 1.0         # seconds added to POINTS x S before the data request: in trial-stored the request
+                            # went 0.88 s past POINTS x S and was answered in 16 ms, so this covers that with
+                            # 0.12 s over. No recording shows a run longer than 1.1 s, so beyond that the margin
+                            # is a guess, and a reply that has not begun within one read's wait is refused
+REPLY_BASE_SECONDS = 5.0    # a stored reply's time bound: this, plus PACKET_SECONDS for each packet it
+PACKET_SECONDS = 0.1        # should hold. The packets of one reply came 10.2 to 13.8 ms apart in the recordings
+REPLY_SLACK_PACKETS = 4     # a stored reply's packet bound is the packets its values need, plus these
+REPLY_FRAME_BYTES = 16      # and room for its braces, spaces, end and the zero fill after it
+REALTIME_SLACK_PACKETS = 16  # a real-time run's packet bound is twice what S allows in --for, plus these:
+                             # Command 7's reply, and any sample that comes early or late
+REALTIME_PACKET_CEILING = 100000  # whatever S is, a real-time run reads no more packets than this: 6.4 MB read,
+                                  # some 20 MB of trace. S may go down to 0.00002 s, where --for / S bounds nothing
+SAMPLE_VALUES = 2           # a real-time sample's values: CH1's, then the time since the sample before
+                            # (2026-11-27-trial-realtime.trace; no fact holds this count)
+COLLECTION_FACTS = (        # every fact a run of its own reads, looked up before anything is opened or sent
+    "command.open", "command.close", "command.separator", "command.prefix", "command.serial_terminator",
+    "command.reset", "command.reset_reply", "command.request_system_status", "command.channel_setup",
+    "command.channel_setup_reply", "command.data_collection_setup", "command.system_setup",
+    "system_setup.abort_sampling", "collection.realtime_points", "collection.trigger_immediate",
+    "collection.sample_time_min", "collection.sample_time_max", "collection.max_points", "buffer.points",
+    "data.get_request", "data.ascii_number_format", "reply.terminator", "usb.packet_size",
+    "usb.in_transfer_multiple", "channel.ch1", "status.register_count", "status.check_value",
+    "status.check_value_position", "status.error_position", "status.system_state_position",
+    "status.unretrieved_data_flag", "status.quicksetup_flag", "status.software_id_position",
+    "status.state_idle", "status.state_armed", "status.state_busy", "status.state_done",
+    "status.state_self_test", "status.state_initializing")
 
 
 class Refused(Exception):
@@ -134,6 +223,36 @@ class Refused(Exception):
 
 class NoReply(Refused):
     """Nothing at all came in reply."""
+
+
+class Stopped(KeyboardInterrupt):
+    """SIGHUP or SIGTERM, turned into the path Ctrl-C takes."""
+
+
+class OutputClosed(Refused):
+    """The output went away, as a closed pipe does, while the run was printing."""
+
+
+class Clock:
+    """The time a run of its own reads and waits by. Tests put a clock of their own in CLOCK, so that no
+    test depends on the host's speed or on the step of its clock."""
+
+    def now(self):
+        return time.monotonic()
+
+    def sleep(self, seconds):
+        time.sleep(seconds)
+
+
+CLOCK = Clock()
+
+
+class Record(NamedTuple):
+    """One record of a stream: the bytes before its end, and when its last packet came, in seconds since
+    the stream's origin (Command 3)."""
+
+    body: bytes
+    at: float
 
 
 class Facts:
@@ -335,6 +454,19 @@ class Session:
         self.record("OUT", message[:written])
         if written != len(message):
             self.findings.append(f"only {written} of Command {number}'s {len(message)} bytes were taken")
+        return written == len(message)
+
+    def send_text(self, text, what):
+        """Text that is no numbered command, as it is: the data request. True when all of it was taken."""
+        message = text.encode("ascii")
+        try:
+            written = self.device.write(self.outward.bEndpointAddress, message, self.timeout_ms)
+        except usb.core.USBTimeoutError:
+            raise Refused(f"the LabPro did not take {what} within {self.timeout_ms} ms") from None
+        self.record("OUT", message[:written])
+        if written != len(message):
+            self.findings.append(f"only {written} of {what}'s {len(message)} bytes were taken")
+        return written == len(message)
 
     def reply(self, what):
         return read_reply(self.device, self.inward, self.facts, self.timeout_ms, self.record, self.findings, what)
@@ -395,9 +527,11 @@ def state_line(state):
             f"unretrieved-data flag {'set' if unretrieved else 'clear'}")
 
 
-def read_ch1(session, first, discard, every, readings, seconds, say, operation="auto-id", order="channel-first"):
-    """Reads CH1, as the docstring gives the steps, after the status first. Refused at any step it
-    does not recognise."""
+def prepare_ch1(session, first, discard, say, operation, order):
+    """The guard, the reset and Command 1 for CH1, which --read-ch1, --stored and --realtime share, as the
+    docstring gives them, after the status first. Refused at any step it does not recognise. Nothing here
+    is the script's own run: an armed or busy unit is refused and nothing is sent after the Command 7 that
+    found it."""
     facts = session.facts
     state = session.settled(first)
     if state is None:
@@ -426,6 +560,13 @@ def read_ch1(session, first, discard, every, readings, seconds, say, operation="
     session.send(facts["command.channel_setup"], *parameters)
     session.quiet("Command 1", f"page 32 says returns nothing ({facts.cite('command.channel_setup_reply')})")
     session.no_errors("Command 1")
+
+
+def read_ch1(session, first, discard, every, readings, seconds, say, operation="auto-id", order="channel-first"):
+    """Reads CH1, as the docstring gives the steps, after the status first. Refused at any step it
+    does not recognise."""
+    facts = session.facts
+    prepare_ch1(session, first, discard, say, operation, order)
     present = session.channel_value(facts["channel_data.mode_retest"])
     session.no_errors("Command 9")
     stored = session.channel_value(facts["channel_data.mode_stored"])
@@ -441,6 +582,469 @@ def read_ch1(session, first, discard, every, readings, seconds, say, operation="
         if count % ERROR_EVERY == 0:
             session.no_errors("the live reading")
         time.sleep(every)
+
+
+# The script's own runs: --stored and --realtime. See the docstring for what each does and what its
+# exit path is.
+
+class Printer:
+    """Prints each line and flushes it. When the output has gone away, as a closed pipe does, it raises
+    OutputClosed once, so that a run ends by its exit path, and from then on prints nothing and raises
+    nothing."""
+
+    def __init__(self, stream):
+        self.stream, self.broken, self.raising = stream, False, True
+
+    def __call__(self, line):
+        if self.broken:
+            return
+        try:
+            print(line, file=self.stream, flush=True)
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            self.broken = True
+            if self.raising:
+                raise OutputClosed(f"the output was closed ({type(exc).__name__}), so the run stops") from None
+
+
+def hushed(say):
+    """say, but never raising: the exit path prints through it, and a broken pipe must not stop the path."""
+    if isinstance(say, Printer):
+        say.raising = False
+
+    def line(text):
+        try:
+            say(text)
+        except Exception:  # a closed pipe, or whatever else the output does
+            pass
+    return line
+
+
+def describe(exc):
+    return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+
+
+SIGNALS = ("SIGINT", "SIGHUP", "SIGTERM")  # the host has the ones that signal has; Windows has no SIGHUP
+
+
+def ignore_signals():
+    """Ctrl-C, SIGHUP and SIGTERM, where the host has them, are ignored from here until main restores
+    what it found."""
+    for name in SIGNALS:
+        number = getattr(signal, name, None)
+        if number is not None:
+            try:
+                signal.signal(number, signal.SIG_IGN)
+            except (ValueError, OSError):  # not the main thread, or a host that refuses
+                pass
+
+
+def on_interrupt(number, frame):
+    ignore_signals()  # a second signal can no longer cut the exit path short
+    raise KeyboardInterrupt
+
+
+def on_signal(number, frame):
+    ignore_signals()
+    raise Stopped(signal.Signals(number).name)
+
+
+def install_signals(saved):
+    """Handlers that turn each signal into the exit path's trigger; saved gets what was there before."""
+    for name, handler in (("SIGINT", on_interrupt), ("SIGHUP", on_signal), ("SIGTERM", on_signal)):
+        number = getattr(signal, name, None)
+        if number is not None:
+            try:
+                saved[number] = signal.signal(number, handler)
+            except (ValueError, OSError):
+                pass
+
+
+def restore_signals(saved):
+    for number, found in saved.items():
+        try:
+            signal.signal(number, signal.SIG_DFL if found is None else found)
+        except (ValueError, OSError):
+            pass
+
+
+def wait_ms(seconds, timeout_ms):
+    """How long one read waits, in milliseconds: at most what its phase has left, never longer than
+    timeout_ms, and never less than 1, since a 0 is a read with no limit (usb.core passes it to libusb)."""
+    return max(1, min(timeout_ms, int(seconds * 1000)))
+
+
+class Stream:
+    """What comes after Command 3: packets read as they come, joined, and cut at reply.terminator, each cut
+    keeping what follows it for the next record. The line feed and the zero bytes that follow a carriage
+    return, to the end of its packet, are dropped (str.strip() would not drop a zero byte). Every reading is
+    bounded in seconds and in packets by its caller, and never waits longer than a read may."""
+
+    def __init__(self, session):
+        self.session = session
+        self.origin = CLOCK.now()   # Command 3's time; the run sets it again just before Command 3
+        self.latest = 0.0           # when the last packet came, since the origin
+        self.buffer = b""
+        self.packets = 0
+
+    def cut(self, handle):
+        """Hands each finished record in the buffer to handle; True once handle says to stop."""
+        terminator = self.session.facts["reply.terminator"].encode("ascii")
+        self.buffer = self.buffer.lstrip(b"\n\x00")
+        while terminator in self.buffer:
+            body, rest = self.buffer.split(terminator, 1)
+            self.buffer = rest.lstrip(b"\n\x00")
+            if handle is not None and handle(Record(body, self.latest)):
+                return True
+        return False
+
+    def leftover(self):
+        """What is held of a record with no end yet, taken out."""
+        data, self.buffer = self.buffer, b""
+        return data
+
+    def read(self, seconds, packets, handle=None, quiet=None, stop_on_timeout=False):
+        """Reads for at most seconds and packets packets, recording each, and hands each record to handle,
+        which says whether to stop. Returns why it ended: 'handled', 'time', 'packets', 'quiet' (quiet
+        seconds with nothing), or 'timeout' (a read timed out, with stop_on_timeout)."""
+        session = self.session
+        facts = session.facts
+        size, multiple = facts["usb.packet_size"], facts["usb.in_transfer_multiple"]
+        if self.cut(handle):
+            return "handled"
+        began = last = CLOCK.now()
+        used = 0
+        while True:
+            now = CLOCK.now()
+            left = seconds - (now - began)
+            if left <= 0:
+                return "time"
+            if used >= packets:
+                return "packets"
+            wait = left
+            if quiet is not None:
+                idle = now - last
+                if idle >= quiet:
+                    return "quiet"
+                wait = min(wait, quiet - idle)
+            try:
+                packet = bytes(session.device.read(session.inward.bEndpointAddress, size,
+                                                   wait_ms(wait, session.timeout_ms)))
+            except usb.core.USBTimeoutError:
+                if stop_on_timeout:
+                    return "timeout"
+                continue
+            session.record("IN", packet)
+            used += 1
+            self.packets += 1
+            last = CLOCK.now()
+            self.latest = last - self.origin
+            if len(packet) % multiple:
+                session.findings.append(f"a packet of {len(packet)} bytes, where transfers to the host come in "
+                                        f"multiples of {multiple} ({facts.cite('usb.in_transfer_multiple')})")
+            self.buffer += packet
+            if self.cut(handle):
+                return "handled"
+
+
+def status_from(record, facts):
+    """Command 7's values if the record is its reply, None if it is something else, or Refused if it holds
+    that many values and is not a reply (a wrong check value)."""
+    try:
+        values = values_of(record.body, facts)
+    except Refused:
+        return None
+    if len(values) != facts["status.register_count"]:
+        return None
+    return registers(record.body, facts)
+
+
+def read_status(session, stream, others):
+    """Command 7, its reply picked out by its form from whatever else comes, through the stream reader. Every
+    other record that comes first, or between its packets' records, goes into others. Bounded by
+    STATUS_SECONDS and STATUS_PACKETS. NoReply when it does not come."""
+    facts = session.facts
+    found = []
+
+    def handle(record):
+        values = status_from(record, facts)
+        if values is None:
+            others.append(record)
+            return False
+        found.append(values)
+        return True
+
+    session.send(facts["command.request_system_status"])
+    reason = stream.read(STATUS_SECONDS, STATUS_PACKETS, handle)
+    if found:
+        return found[0]
+    held = stream.buffer
+    why = {"time": f"within {STATUS_SECONDS} s", "packets": f"within {STATUS_PACKETS} packets"}.get(reason, reason)
+    raise NoReply(f"Command 7's reply did not come {why}: {len(others)} other records came, and "
+                  f"{len(held)} bytes are held with no end")
+
+
+def reply_packets(points, facts):
+    """The most packets a stored reply of points values may take: the bytes its values need, as the number form
+    and the separator and a space give them, and its braces and end, in packets, and some slack."""
+    width = len(facts["data.ascii_number_format"]) + len(facts["command.separator"]) + 1
+    size = facts["usb.packet_size"]
+    return -(-(points * width + REPLY_FRAME_BYTES) // size) + REPLY_SLACK_PACKETS
+
+
+def realtime_bound(seconds, sample):
+    """(the most packets a real-time run reads, whether REALTIME_PACKET_CEILING is what sets it): twice what
+    S allows in seconds, and some slack, but never more than the ceiling."""
+    allowed = 2 * math.ceil(seconds / float(sample)) + REALTIME_SLACK_PACKETS
+    if allowed >= REALTIME_PACKET_CEILING:
+        return REALTIME_PACKET_CEILING, True
+    return allowed, False
+
+
+class Collection:
+    """A run of the script's own: Command 3 and what follows, then the exit path every way out takes."""
+
+    def __init__(self, session, args, say, run):
+        self.session, self.say, self.run = session, say, run
+        self.args = args
+        facts = session.facts
+        # Every fact the run and its exit path read is looked up here, before Command 3 is attempted, so that
+        # none can be missing inside the exit path.
+        self.setup_number, self.trigger = facts["command.data_collection_setup"], facts["collection.trigger_immediate"]
+        self.realtime_points = facts["collection.realtime_points"]
+        self.abort = (facts["command.system_setup"], facts["system_setup.abort_sampling"])
+        self.get_text = facts["data.get_request"] + facts["command.serial_terminator"]
+        self.reset = facts["command.reset"]
+        self.error_place = facts["status.error_position"]
+        self.stream = Stream(session)
+        self.attempted = False
+        self.samples = 0
+
+    # -- the run -----------------------------------------------------------------------------------
+    def go(self):
+        """Command 3 and the mode's steps, then the exit path, whatever ends them."""
+        try:
+            self.attempted = True
+            if self.args.stored is not None:
+                self.stored()
+            else:
+                self.realtime()
+            self.say("the run is over; the exit path follows: abort, drain, Command 7, and a reset if the "
+                     "unit is not idle")
+        finally:
+            if self.attempted:
+                for _ in range(3):
+                    try:
+                        self.finish()
+                        break
+                    except KeyboardInterrupt:  # a signal landed before finish could ignore them; they are
+                        pass                   # ignored now, so the path begins again
+
+    def command_3(self, count):
+        """Command 3 with the sample time as typed. From the moment it is attempted, the run is the script's own."""
+        facts = self.session.facts
+        self.stream.origin = CLOCK.now()
+        if not self.session.send(self.setup_number, self.args.sample_time, count, self.trigger):
+            raise Refused(f"Command 3 was taken in part, so the unit may or may not hold a setup "
+                          f"({facts.cite('command.data_collection_setup')})")
+
+    def look(self, values, after):
+        """What Command 7 showed after a step: a non-zero error register is recorded and the run goes on, and the
+        state is printed."""
+        facts = self.session.facts
+        error = values[self.error_place - 1]
+        if float(error) != 0:
+            self.run.findings.append(f"the error register is {error} after {after} "
+                                     f"({facts.cite('status.error_position')}); the run went on")
+        self.say(f"after {after}: error register {error}; " + state_line(decode_state(values, facts)))
+
+    def stored(self):
+        session, facts, say = self.session, self.session.facts, self.say
+        points, sample = int(self.args.stored), self.args.sample_time
+        self.command_3(points)
+        say(f"Command 3 sent: {points} points, sample time {sample} s, starting at once; the run is the script's "
+            f"own from here")
+        others = []
+        self.look(read_status(session, self.stream, others), "Command 3")
+        self.others(others, "Command 3's Command 7")
+        wait = points * float(sample) + STORED_MARGIN
+        left = wait - (CLOCK.now() - self.stream.origin)
+        say(f"waiting {max(left, 0):.2f} s more: {points} x {sample} s and a margin of {STORED_MARGIN} s; the "
+            f"script does not wait for done")
+        if left > 0:
+            CLOCK.sleep(left)
+        others = []
+        self.look(read_status(session, self.stream, others), "the wait")
+        self.others(others, "the wait's Command 7")
+        if not session.send_text(self.get_text, "the data request"):
+            raise Refused("the data request was taken in part")
+        say("sent the data request, g and a carriage return")
+        packets = reply_packets(points, facts)
+        seconds = REPLY_BASE_SECONDS + packets * PACKET_SECONDS
+        found, before = [], self.stream.packets
+
+        def first(record):
+            found.append(record)
+            return True
+
+        reason = self.stream.read(seconds, packets, first, stop_on_timeout=True)
+        if not found:
+            if reason == "timeout" and self.stream.packets == before:
+                raise Refused(f"no reply to the data request began within {session.timeout_ms} ms of waiting "
+                              f"{wait:.2f} s after Command 3; the run's points are lost when the exit path "
+                              f"aborts it, and no recording shows a run longer than 1.1 s")
+            if reason == "timeout":
+                raise Refused(f"the reply to the data request stopped after {len(self.stream.buffer)} bytes without "
+                              f"its end ({facts.cite('reply.terminator')})")
+            bound = f"{seconds:.0f} s" if reason == "time" else f"{packets} packets"
+            raise Refused(f"no end of the reply to the data request within {bound} "
+                          f"({facts.cite('reply.terminator')})")
+        try:
+            values = values_of(found[0].body, facts)
+        except Refused as why:
+            raise Refused(f"the reply to the data request is not one list of values: {why}") from None
+        if len(values) != points:
+            raise Refused(f"the reply to the data request holds {len(values)} values, not the run's {points}")
+        shown = f"{values[0]} to {values[-1]}" if len(values) > 1 else values[0]
+        say(f"the data request returned {len(values)} values, {shown}, whole in {self.stream.packets - before} "
+            f"packets")
+
+    def realtime(self):
+        session, say = self.session, self.say
+        seconds, sample = getattr(self.args, "for"), self.args.sample_time
+        bound, ceiling = realtime_bound(seconds, sample)
+        self.command_3(self.realtime_points)
+        say(f"Command 3 sent: real time, sample time {sample} s, starting at once, for {seconds:.15g} s; the run "
+            f"is the script's own from here")
+        before = []
+        status = None
+        try:
+            status = read_status(session, self.stream, before)
+        finally:
+            for record in before:  # whatever came first is a sample, kept as one
+                self.take(record)
+        self.look(status, "Command 3")
+        left = seconds - (CLOCK.now() - self.stream.origin)
+        reason = self.stream.read(max(left, 0), bound - self.stream.packets, self.take) if left > 0 else "time"
+        held = self.stream.leftover()
+        if reason == "packets":
+            what = (f"the ceiling of {REALTIME_PACKET_CEILING} packets (REALTIME_PACKET_CEILING), which holds "
+                    f"whatever the sample time is" if ceiling else
+                    f"{bound} packets, twice what a sample time of {sample} s allows in {seconds:.15g} s, and "
+                    f"{REALTIME_SLACK_PACKETS} more")
+            raise Refused(f"{self.samples} samples came, and then {what} were read before the {seconds:.15g} s ended")
+        if held:
+            raise Refused(f"the reading ended inside a record: {len(held)} bytes with no end, {held.hex(' ')}")
+        say(f"{self.samples} samples came in {seconds:.15g} s since Command 3, in {self.stream.packets} packets")
+
+    def take(self, record):
+        """A real-time sample: one braced list of two values, CH1's and the time since the one before. Printed
+        with its arrival time since Command 3. Refused by name when it is anything else."""
+        facts = self.session.facts
+        try:
+            values = values_of(record.body, facts)
+        except Refused as why:
+            raise Refused(f"a record that is no sample, {record.body!r}: {why}") from None
+        if len(values) != SAMPLE_VALUES:
+            raise Refused(f"a record that is no sample, {record.body!r}: it holds {len(values)} values, not "
+                          f"{SAMPLE_VALUES}, CH1's and the time since the sample before")
+        self.samples += 1
+        self.say(f"{self.samples:>7}  {record.at:9.3f} s  CH1 {values[0]}  time since the one before {values[1]}")
+
+    def others(self, records, where):
+        for record in records:
+            self.say(f"a record came with {where}: {record.body!r}")
+
+    # -- the exit path, taken by every way out of a run of the script's own ---------------------------
+    def finish(self):
+        """The abort, the drain, Command 7, Command 0 if the unit is not idle, Command 7 again, and the owner's
+        recovery named if the unit is still not idle. Nothing in it raises out of it, and Ctrl-C, SIGHUP and
+        SIGTERM are ignored while it runs and until main restores them, after the trace is written."""
+        ignore_signals()
+        try:
+            self.path()
+        except BaseException as exc:  # the one place a path step's own failure is caught, so that none leaves
+            try:
+                self.run.trouble.append(f"the exit path met {describe(exc)}; recovery may be the owner's: "
+                                        f"{OWNER_RECOVERY}")
+            except BaseException:
+                pass
+
+    def path(self):
+        session, run = self.session, self.run
+        facts = session.facts
+        say = hushed(self.say)
+        try:  # 1. the abort goes before anything is printed
+            sent = bool(session.send(*self.abort))
+            if not sent:
+                run.trouble.append("the abort was taken in part")
+        except BaseException as exc:
+            sent = False
+            run.trouble.append(f"the abort was not sent: {describe(exc)}")
+        say("sent the abort, Command 6 with abort_sampling; draining" if sent else
+            "THE ABORT FAILED; draining anyway")
+        try:  # 2. the drain
+            drained = []
+            reason = self.stream.read(DRAIN_SECONDS, DRAIN_PACKETS, lambda record: drained.append(record) or False,
+                                      quiet=DRAIN_QUIET_SECONDS)
+            held = self.stream.leftover()
+            say(f"the drain ended by {reason}: {len(drained)} records and {len(held)} bytes held with no end")
+            for record in drained[:10]:
+                say(f"  drained at {record.at:.3f} s: {record.body!r}")
+            if held:
+                say(f"  drained, no end: {held.hex(' ')}")
+            if reason in ("time", "packets"):
+                bound = f"{DRAIN_SECONDS} s" if reason == "time" else f"{DRAIN_PACKETS} packets"
+                run.trouble.append(f"the drain ended at its bound of {bound}, not by falling quiet: the unit was "
+                                   f"still sending after the abort")
+        except BaseException as exc:
+            run.trouble.append(f"the drain met {describe(exc)}")
+        state = self.read_state(say, "the abort")  # 3. Command 7
+        if state is None or state[0] != "status.state_idle" or state[2]:
+            seen = "could not be read" if state is None else (label(state[0]) + (" with data not yet retrieved" if state[2] else ""))
+            say(f"the unit {seen}; resetting it, Command 0 (the run is the script's own)")
+            try:  # 4. Command 0
+                session.send(self.reset)
+                session.quiet("Command 0 after the run")
+            except BaseException as exc:
+                run.trouble.append(f"the reset met {describe(exc)}")
+            state = None
+            for attempt in range(RETRIES + 1):  # 5. Command 7 again, as settled reads it
+                if attempt:
+                    CLOCK.sleep(RETRY_SECONDS)
+                state = self.read_state(say, "the reset")
+                if state is not None and state[0] not in WAITING:
+                    break
+            if state is None or state[0] != "status.state_idle":  # 6.
+                say(f"THE UNIT IS NOT IDLE after its own run's exit path. Recovery is the owner's: hold Start/Stop for "
+                    f"5 seconds (page 79, firmware 6.022 or newer), or power-cycle it")
+                run.trouble.append("the unit was not idle at the end of the exit path; " + OWNER_RECOVERY)
+
+    def read_state(self, say, after):
+        """Command 7 through the stream reader, its state decoded: None when it could not be read or placed."""
+        facts = self.session.facts
+        others = []
+        try:
+            values = read_status(self.session, self.stream, others)
+            state = decode_state(values, facts)
+            say(f"after {after}: error register {values[self.error_place - 1]}; " + state_line(state))
+        except Refused as why:
+            say(f"Command 7 after {after} could not be read: {why}")
+            state = None
+        except BaseException as exc:
+            self.run.trouble.append(f"Command 7 after {after} met {describe(exc)}")
+            state = None
+        for record in others:
+            say(f"  a record came before Command 7's reply: {record.body!r}")
+        return state
+
+
+OWNER_RECOVERY = "hold the Start/Stop button for 5 seconds (page 79), or power-cycle the unit"
+
+
+def collect(session, first, args, say, run):
+    """--stored and --realtime: the guard, the reset and Command 1 as --read-ch1 makes them, then the run."""
+    prepare_ch1(session, first, args.discard, say, args.operation, args.order)
+    Collection(session, args, say, run).go()
 
 
 def libusb_of(backend):
@@ -487,6 +1091,8 @@ class Run:
 
     def __init__(self):
         self.transfers, self.findings = [], []
+        self.trouble = []  # what a run of the script's own met in its exit path: the status is 1 if any
+        self.mode = None   # the trace note's words for --stored or --realtime, as typed
         self.firmware, self.stack, self.refusal = "unknown", None, None
         self.configured_here, self.descriptors = False, {}
 
@@ -536,6 +1142,8 @@ def phase0(facts, args, backend, say, run):
         if args.read_ch1:
             read_ch1(session, values, args.discard, args.every, args.readings, getattr(args, "for"), say,
                      args.operation, args.order)
+        elif args.stored is not None or args.realtime:
+            collect(session, values, args, say, run)
     except Refused as why:
         run.refusal = str(why)
     except usb.core.USBError as exc:
@@ -543,9 +1151,13 @@ def phase0(facts, args, backend, say, run):
     except NotImplementedError as exc:
         run.refusal = (f"the USB backend cannot do that on this host ({exc}); on Windows, the LabPro needs "
                        f"the WinUSB driver, as tools/bench/README.md says")
+    except Stopped as why:
+        run.refusal = f"stopped by {why}; the transfers made so far are kept"
     except KeyboardInterrupt:
         run.refusal = "stopped by the operator (Ctrl-C); the transfers made so far are kept"
     finally:
+        if isinstance(say, Printer):
+            say.raising = False  # what is printed from here on never stops anything
         if device is not None:
             usb.util.dispose_resources(device)
 
@@ -574,6 +1186,8 @@ def write_trace(out, began, run, form, applied=None, meter=None):
         note += f"; applied {applied} V"
     if meter is not None:
         note += f"; meter {meter} V"
+    if run.mode is not None:
+        note += f"; {run.mode}"
     header = {"date": began.isoformat(timespec="seconds"), "os": os_name(), "stack": run.stack,
               "firmware": run.firmware, "note": note, **run.descriptors}
     data = traces.write("trace", header, run.transfers).encode("utf-8")
@@ -630,8 +1244,87 @@ def volts(text):
     return text
 
 
+def sample_time(text):
+    """--sample-time's seconds: a plain number, checked as --applied's volts are, and kept as typed, since it
+    is sent as typed. Its range is checked against the facts once they are read."""
+    if len(text) > NUMBER_LENGTH or not NUMBER.fullmatch(text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a plain number of seconds: an optional minus sign, "
+                                         f"digits, and optionally a point and more digits, at most "
+                                         f"{NUMBER_LENGTH} characters")
+    return text
+
+
+def collection_problem(args):
+    """Why --stored, --realtime and the options that go with them do not fit together, or None. Nothing here
+    needs the facts."""
+    stored, realtime = args.stored is not None, args.realtime
+    if not (stored or realtime):
+        return "--sample-time goes with --stored or --realtime" if args.sample_time is not None else None
+    mode = "--stored" if stored else "--realtime"
+    seconds = getattr(args, "for")
+    if stored and realtime:
+        return "--stored and --realtime exclude each other"
+    if args.read_ch1:
+        return f"{mode} and --read-ch1 exclude each other"
+    if args.every is not None or args.readings is not None:
+        return f"{mode} takes neither --every nor --readings"
+    if args.form != "s-cr":
+        return f"{mode} goes only with --form s-cr, the only framing recorded for Command 3 and the abort"
+    if args.timeout_ms < 1:
+        return f"{mode} needs --timeout-ms of at least 1: libusb reads a 0 as a read that never times out"
+    if args.sample_time is None:
+        return f"{mode} needs --sample-time"
+    if realtime and seconds is None:
+        return "--realtime needs --for SECONDS"
+    if stored and seconds is not None:
+        return "--stored takes no --for: it lasts its points times --sample-time"
+    return None
+
+
+def collection_range_problem(args, facts):
+    """Why POINTS, S or the run's length is out of range, or None. Every bound is a fact or MAX_RUN_SECONDS."""
+    points = None
+    if args.stored is not None:
+        limit = min(facts["buffer.points"], facts["collection.max_points"])
+        if not WHOLE.fullmatch(args.stored) or not 1 <= int(args.stored) <= limit:
+            return (f"--stored takes a whole number of points from 1 to {limit}, the lower of "
+                    f"{facts.cite('buffer.points')} and {facts.cite('collection.max_points')}; "
+                    f"{args.stored!r} is not")
+        points = int(args.stored)
+    low, high = facts["collection.sample_time_min"], facts["collection.sample_time_max"]
+    try:
+        sample = Decimal(args.sample_time)
+        outside = not Decimal(repr(low)) <= sample <= Decimal(repr(high))
+    except InvalidOperation:
+        outside = True
+    if outside:
+        return (f"--sample-time {args.sample_time} is outside {low} to {high} seconds "
+                f"({facts.cite('collection.sample_time_min')}; {facts.cite('collection.sample_time_max')})")
+    length = sample * points if points is not None else Decimal(repr(getattr(args, "for")))
+    if length > MAX_RUN_SECONDS:
+        return (f"a run of {length.normalize():f} seconds is longer than {MAX_RUN_SECONDS}, the most this script "
+                f"runs (MAX_RUN_SECONDS)")
+    return None
+
+
+def mode_note(args):
+    """The trace note's words for the mode and its parameters, as typed."""
+    if args.stored is not None:
+        return f"stored run: --stored {args.stored} --sample-time {args.sample_time}"
+    return f"real-time run: --realtime --sample-time {args.sample_time} --for {getattr(args, 'for'):.15g}"
+
+
 def main(argv=None, backend=None, stdout=None, root=ROOT):
-    """Run Phase 0's steps; backend and root are for tests, which pass the fake and a scratch folder."""
+    """Run Phase 0's steps; backend and root are for tests, which pass the fake and a scratch folder.
+    The handlers for Ctrl-C, SIGHUP and SIGTERM that a run of its own installs are put back on every return."""
+    saved = {}
+    try:
+        return run_script(argv, backend, stdout, root, saved)
+    finally:
+        restore_signals(saved)
+
+
+def run_script(argv, backend, stdout, root, saved):
     stdout = stdout or sys.stdout
 
     def say(line):
@@ -653,22 +1346,39 @@ def main(argv=None, backend=None, stdout=None, root=ROOT):
     parser.add_argument("--meter", type=volts, metavar="VOLTS", help="a meter's reading, for the trace's note")
     parser.add_argument("--every", type=interval, metavar="SECONDS", help="then read CH1 at this interval")
     parser.add_argument("--readings", type=reading_count, metavar="N", help="with --every, stop after N readings")
-    parser.add_argument("--for", type=duration, metavar="SECONDS", help="with --every, stop after this long")
+    parser.add_argument("--for", type=duration, metavar="SECONDS",
+                        help="with --every, stop after this long; with --realtime, the run's length")
+    parser.add_argument("--stored", metavar="POINTS", help="the LabPro's own stored run of POINTS points, then g")
+    parser.add_argument("--realtime", action="store_true", help="the LabPro's own real-time run, for --for seconds")
+    parser.add_argument("--sample-time", type=sample_time, metavar="S",
+                        help="with --stored or --realtime, the seconds between samples, sent as typed")
     args = parser.parse_args(argv)
-    if (args.discard or args.every is not None) and not args.read_ch1:
+    problem = collection_problem(args)
+    if problem:
+        parser.error(problem)
+    collecting = args.stored is not None or args.realtime
+    if (args.discard or args.every is not None) and not (args.read_ch1 or collecting):
         parser.error("--discard and --every go with --read-ch1")
     for option in ("operation", "order", "applied", "meter"):
-        if getattr(args, option) is not None and not args.read_ch1:
+        if getattr(args, option) is not None and not (args.read_ch1 or collecting):
             parser.error(f"--{option} goes with --read-ch1")
     args.operation, args.order = args.operation or "auto-id", args.order or "channel-first"
     if args.every is not None and args.readings is None and getattr(args, "for") is None:
         parser.error("--every needs --readings or --for, so that it ends")
-    if (args.readings is not None or getattr(args, "for") is not None) and args.every is None:
+    if (args.readings is not None or getattr(args, "for") is not None) and args.every is None and not collecting:
         parser.error("--readings and --for go with --every")
     if usb is None:
         say("refused: pyusb is not installed here; tools/bench/README.md says how to install it")
         return 1
     facts = Facts(root)
+    if collecting:
+        missing = [name for name in COLLECTION_FACTS if name not in facts.tables]
+        if missing:  # before any device is opened, so that no fact can be missing inside the exit path
+            say(f"refused: the facts file lacks {', '.join(missing)}")
+            return 1
+        problem = collection_range_problem(args, facts)
+        if problem:
+            parser.error(problem)
     began = datetime.datetime.now().astimezone()
     try:
         out = check_out(args.out, root, backend)
@@ -681,6 +1391,10 @@ def main(argv=None, backend=None, stdout=None, root=ROOT):
             say(f"refused: libusb could not be loaded from {args.libusb}")
             return 1
     run = Run()
+    if collecting:
+        run.mode = mode_note(args)
+        say = Printer(stdout)  # a closed pipe then ends the run by its exit path, and the exit path goes on
+        install_signals(saved)
     try:
         phase0(facts, args, backend, say, run)
     finally:
@@ -694,9 +1408,11 @@ def main(argv=None, backend=None, stdout=None, root=ROOT):
             say("no transfer was made, so no trace was written")
     for finding in run.findings:
         say(f"differs from the manual: {finding}")
+    for trouble in run.trouble:
+        say(f"exit path: {trouble}")
     if run.refusal:
         say(f"refused: {run.refusal}")
-    return 1 if run.refusal or run.findings else 0
+    return 1 if run.refusal or run.findings or run.trouble else 0
 
 
 if __name__ == "__main__":
