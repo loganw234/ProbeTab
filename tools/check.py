@@ -1909,6 +1909,14 @@ def plant_stream_keeping_what_follows_a_carriage_return(root, files, ctx):
     return files
 
 
+def plant_handlers_restored_before_the_trace(root, files, ctx):
+    """main puts the signal handlers back before it writes the trace, so a signal can stop the write."""
+    edit(root, BENCH + "labpro_bench.py", r"        if run\.transfers:\n            digest = write_trace\(",
+         "        restore_signals(saved)\n        if run.transfers:\n            digest = write_trace(",
+         within="    run = Run()")
+    return files
+
+
 def plant_fixture_reply_changed(root, files, ctx):
     """8888, fourth in the fixture's reply, becomes 8887."""
     edit(root, FIXTURES + "status-request.trace", r"2b 38 2e 38 38 38 30 30", "2b 38 2e 38 38 37 30 30",
@@ -2127,6 +2135,8 @@ CONTROLS = [
      plant_exit_path_before_command_3, "test_a_unit_found_armed_or_busy_is_sent_nothing_after_the_command_7_that_found_it"),
     ("bench", "the drain without its packet bound", plant_drain_without_packet_bound,
      "test_the_drain_ends_by_its_packet_bound_against_a_stream_that_never_goes_quiet"),
+    ("bench", "the signal handlers put back before the trace is written", plant_handlers_restored_before_the_trace,
+     "test_the_signals_stay_ignored_until_the_trace_is_written"),
     ("bench", "points past the bound taken", plant_points_past_the_bound_taken,
      "test_points_out_of_range_or_not_whole_are_refused"),
     ("bench", "a run past 10 minutes taken", plant_run_past_ten_minutes_taken,

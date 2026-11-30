@@ -938,6 +938,39 @@ class TheSignalHandlers(Collect):
             self.assertEqual(seen["path"][name], signal.SIG_IGN, name)
         self.assertEqual(self.handlers(), before)
 
+    def test_the_signals_stay_ignored_until_the_trace_is_written(self):
+        """From the exit path's start until write_trace has run, Ctrl-C, SIGHUP and SIGTERM are ignored: looked
+        at inside write_trace, after a normal end and after an end by each signal the host has."""
+        real = bench.write_trace
+        self.addCleanup(setattr, bench, "write_trace", real)
+        seen = []
+
+        def looking(*arguments, **keywords):
+            seen.append(self.handlers())
+            return real(*arguments, **keywords)
+        bench.write_trace = looking
+        before = self.handlers()
+        for ending in [None] + list(SIGNAL_NAMES):
+            with self.subTest(ending=ending):
+                self.out = self.root / f"trace-{ending}.trace"
+                del seen[:]
+                if ending is None:
+                    fake = self.realtime_fake(self.transfers(REALTIME))
+                else:
+                    fake, tail = ExitPath.cut_realtime(self)
+
+                    def on_read(count, fake=fake, tail=tail, ending=ending):
+                        if len(fake.transfers) == tail and fake.on_read is not None:
+                            fake.on_read = None
+                            signal.raise_signal(getattr(signal, ending))
+                    fake.on_read = on_read
+                self.run_bench(fake, *self.REALTIME_ARGS)
+                self.assertEqual(len(seen), 1, "the trace was not written once")
+                for name in SIGNAL_NAMES:
+                    self.assertEqual(seen[0][name], signal.SIG_IGN,
+                                     f"{name} was not ignored while the trace was written")
+                self.assertEqual(self.handlers(), before)
+
     def test_they_are_put_back_after_a_refusal_an_unnamed_error_and_an_early_return(self):
         before = self.handlers()
         fake = self.fake(self.transfers(STORED)[:3])
