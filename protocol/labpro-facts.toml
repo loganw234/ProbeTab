@@ -264,7 +264,9 @@ value = 3
 source = "trm"
 page = 35
 evidence = "Command 3 Data Collection Setup"
-status = "manual"
+status = "bench"
+trace = "2026-11-27-trial-stored.trace"
+note = "In this trace s{3,0.1,11,0} set up a stored run. In Command 7's next reply, places 5 and 10, the sample time and the number of samples by page 45's rows, read 0.1 and 11, and place 14, the system state, read 2, armed. In the reply before it they read 0, 0 and 1, idle. The run's 11 values then came when asked for."
 
 [command.conversion_equation_setup]
 value = 4
@@ -348,8 +350,9 @@ value = 2
 source = "trm"
 page = 44
 evidence = "Undefined * 2 Abort Sampling"
-status = "manual"
-note = "The value of Command 6's first parameter, syssetup, that stops a run. Page 44 gives 0 for the same. Page 24 says points may still arrive after Command 6, so a host reads until the unit is quiet. Consistent with 2026-11-27-trial-realtime.trace, where real-time samples stopped after s{6,2}, nothing came in the 2 s after it, and the unit then read done."
+status = "bench"
+trace = "2026-11-27-trial-realtime.trace"
+note = "The value of Command 6's first parameter, syssetup, that stops a run. Page 44 gives 0 for the same. Page 24 says points may still arrive after Command 6, and this project's rule is to read until the unit is quiet. In this trace real-time samples came every 0.5 s until s{6,2}. None came in the 2.1 s after it, and Command 7 then read done. 0 is not tried."
 
 [system_setup.sound_off]
 value = 3
@@ -409,7 +412,9 @@ value = "g"
 source = "trm"
 page = 21
 evidence = 'requesting data by sending: the character "g".'
-status = "manual"
+status = "bench"
+trace = "2026-11-27-trial-stored.trace"
+note = "In this trace g and a carriage return, sent without the s, drew the stored run's 11 values in braces, in one reply 16 ms later. Whether the carriage return is needed, and whether sg also draws them, is untested."
 
 [data.binary_mode_command]
 value = "{4,0,-1}"
@@ -628,8 +633,9 @@ value = -1
 source = "trm"
 page = 35
 evidence = "Setting this value to –1 puts LabPro into real-time data collection mode."
-status = "manual"
-note = "The page writes the minus as an en dash (U+2013), and the evidence keeps it."
+status = "bench"
+trace = "2026-11-27-trial-realtime.trace"
+note = "The page writes the minus as an en dash (U+2013), and the evidence keeps it. In this trace s{3,0.5,-1,0} drew error 0, and place 10 of Command 7's reply then read -1. Samples then came with no g sent, one to a 64-byte packet, each with the time since the sample before, about 0.5 s apart until the run was stopped. Under error 33, page 81's table of error codes (printed B-3) has the count as 1 for real time. A count of 1 is not tried."
 
 [collection.sample_time_min]
 value = 0.00002
@@ -661,8 +667,9 @@ value = 0
 source = "trm"
 page = 35
 evidence = "0 Immediate May not be used with frequency"
-status = "manual"
-note = "Command 3's trigger type, its fourth value, which page 35 calls immediate. Page 22's serial example sends it, as s{3,.1,-1,0}. Consistent with 2026-11-27-trial-stored.trace, where a stored run sent with it read armed, then busy, then done in about 2 s, with no press asked of the owner."
+status = "bench"
+trace = "2026-11-27-trial-stored.trace"
+note = "Command 3's trigger type, its fourth value, which page 35 calls immediate. Page 22's serial example sends it, as s{3,.1,-1,0}. In this trace a stored run of 11 points at 0.1 s, sent with it, left place 6, the trigger condition, at 0. The unit read armed 0.35 s after Command 3 and busy at 1.94 s, and g, sent at 1.98 s, drew all 11 points, with no press asked of the owner. A stored run with another trigger type is not tried."
 
 [collection.trigger_manual]
 value = 1
@@ -670,7 +677,7 @@ source = "trm"
 page = 35
 evidence = "1 Manual (default) May not be used with frequency"
 status = "manual"
-note = "Command 3's trigger type when none is sent. Page 12 says it means waiting for the unit's Start/Stop button, which a program usually does not want. Pages 7 and 8 have real time start once the command is processed, with no triggering by the unit. In 2026-11-27-trial-default-trigger.trace, s{3,0.5,-1} left Command 7's trigger condition at 1, and real-time samples still came at once. A stored run with it is not tried."
+note = "Command 3's trigger type when none is sent. Page 12 says it means waiting for the unit's Start/Stop button, which a program usually does not want. Pages 7 and 8 have real time start once the command is processed, with no triggering by the unit. In 2026-11-27-trial-default-trigger.trace, s{3,0.5,-1} left place 6 of Command 7's reply, the trigger condition, at 1, where s{3,0.5,-1,0} left it at 0 in 2026-11-27-trial-realtime.trace. So the default is 1, as page 35 marks it. Real-time samples still came at once, as pages 7 and 8 have it. A stored run with it is not tried, so that 1 waits for the button is not shown."
 
 # Command 1's operations for an analog channel, and Command 9's modes
 

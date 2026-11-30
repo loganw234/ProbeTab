@@ -18,8 +18,10 @@ state it, and a status:
 - `manual`: read from the source and not yet seen on a bench;
 - `bench`: confirmed on a LabPro, with `trace` naming the recorded trace.
 
-Every `bench` fact so far rests on one session, on 2026-11-25, with one LabPro
-and one Windows computer.
+Every `bench` fact so far rests on one recording: from the session of
+2026-11-25, on a Windows computer, or from 2026-11-27, on a MacBook. Both used
+the owner's LabPro, by his account. It reports no serial number, so a recording
+cannot name the unit.
 
 `python tools/check.py` does two things with this file:
 
@@ -46,7 +48,7 @@ Vernier's LabPro Technical Reference Manual, revision dated 08/02/02.
 - [traces/](traces/FORMAT.md) holds recordings of real bench sessions, each
   pinned by its SHA-256 in `traces/SHA256SUMS`. A fact becomes `bench` only by
   naming one. The first 16 came from the session of 2026-11-25, on Windows,
-  and three more from the session of 2026-11-27, on a MacBook.
+  and six more from 2026-11-27, on a MacBook.
 - [fixtures/](fixtures/README.md) holds hand-written traces, the lead's model of
   the device, for tests. They are not evidence.
 - [traces/FORMAT.md](traces/FORMAT.md) describes the format.

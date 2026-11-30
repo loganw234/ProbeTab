@@ -3,10 +3,11 @@
 **Source.** Vernier's LabPro Technical Reference Manual, revision 08/02/02. This
 page was written from it before any LabPro had been connected, and it stays the
 manual's account. The first bench session, on 2026-11-25, answered some of the
-questions the manual leaves. Those answers are in the last section and under
-"Channel and operation swapped", each linking the recordings in
-[traces/](traces/FORMAT.md) that show it. Which facts a recording shows is in
-the facts file's statuses.
+questions the manual leaves, and three short trial runs on 2026-11-27 answered
+more. Those answers are in the last section, in the section on disagreements,
+and under "On the bench" in the sections on Command 3 and getting data, each
+linking the recordings in [traces/](traces/FORMAT.md) that show it. Which facts
+a recording shows is in the facts file's statuses.
 
 **Pages.** Each section cites the manual's pages. The values Phase 0's code
 uses are also facts in [labpro-facts.toml](labpro-facts.toml), where the gate
@@ -183,6 +184,18 @@ Pages 35 and 36. The syntax is
   samples a second.
 - **Reply:** none. `s{3,0.5,-1}` starts a real-time run at two samples a
   second.
+- **On the bench,** on 2026-11-27, on a MacBook, each run after `s{1,1,1}`:
+  - `s{3,0.1,11,0}` set up a stored run of 11 points at 0.1 s. Command 7 then
+    read places 5 and 10 as 0.1 and 11, and the state as armed
+    ([trial-stored](traces/2026-11-27-trial-stored.trace)).
+  - `s{3,0.5,-1,0}` started a real-time run, with error 0
+    ([trial-realtime](traces/2026-11-27-trial-realtime.trace)).
+  - `s{3,0.5,-1}`, with no trigger type, left place 6, the trigger condition,
+    at 1, where an explicit 0 left it at 0
+    ([trial-default-trigger](traces/2026-11-27-trial-default-trigger.trace)).
+    Its samples came at once all the same; see the section on disagreements.
+  - In each, Command 7, sent just after Command 3, was answered about 0.35 s
+    later, and nothing came before its reply.
 
 ## Command 4: conversion equations, and binary mode
 
@@ -225,14 +238,45 @@ Its example shows replies such as `{ +1.94383E+00 }`.
 
 ## Getting data
 
-Pages 7, 21 and 22.
+Pages 7, 8, 21, 22, 24, 44 and 45.
 
 - **Real time.** Each sample is sent as it is taken. Over USB the LabPro sends a
   sample when the host asks for it, and samples the host does not ask for in
   time are lost. Over the serial port it streams without being asked.
+  - Page 8 gives each sample's record as the channels' readings, then the time
+    since the sample before.
 - **Non-real time.** Samples are stored in the LabPro, which sends them only
   after the host's `g`. A `g` sent before collection has finished is answered
   once the last sample is taken.
+- **Stopping.** Command 6 with 2, or 0, aborts a run (page 44). Points may still
+  come after it (page 24), and this project's rule is to read until the unit
+  falls quiet. After an abort, place 10 of Command 7's reply gives the count of
+  samples taken (page 45).
+
+**On the bench,** on 2026-11-27, on a MacBook (macOS 26.6.2, pyusb 1.3.1,
+libusb 1.0.30):
+- **Real time:**
+  - Each sample came in a 64-byte packet of its own:
+    `{  +1.54090E+00, +0.00000E+00 }`, a carriage return, a line feed, then 31
+    zero bytes. The second value is the time since the sample before: 0 for the
+    first, then 0.5 ([trial-realtime](traces/2026-11-27-trial-realtime.trace)).
+  - They came on bulk reads alone. No `g` was sent.
+  - Whether a sample the host reads late is lost is untested.
+- **Non-real time:**
+  - `g` and a carriage return, without the `s`, drew all 11 points of a stored
+    run in braces, in one reply of three packets, 16 ms after it was sent
+    ([trial-stored](traces/2026-11-27-trial-stored.trace)).
+  - Before it, the unit read armed 0.35 s after Command 3, and busy at 1.94 s,
+    with places 15 and 16, the first and last points ready to send, at 1 and
+    -1. After it, the unit read done, with 1 and 11.
+- **Stopping:**
+  - After `s{6,2}`, a real-time run's samples stopped. None came in the 2.1 s
+    after it, and the unit then read done
+    ([trial-realtime](traces/2026-11-27-trial-realtime.trace)).
+  - Place 10 then read 0, where it had read -1, the count sent, while armed.
+    Ten samples had come. Whether page 45's count means real time, where the
+    unit keeps only the latest sample (page 7), is not shown: no stored run was
+    stopped early.
 
 ## Where the manual disagrees with itself
 
@@ -242,6 +286,23 @@ Each is a question for the bench, not something to code around.
   - Command 3 accepts 1 to 12,287 points (page 35).
   - Pages 12, 27, 51, 59 and 81 write 12,000.
   - Pages 24, 74, 82 and 83 write 12k.
+- **Real time's point count.**
+  - Pages 12 and 35 give -1 points for a real-time run.
+  - The table of error codes, under error 33, has the count as 1 for real time
+    (the PDF's page 81, printed B-3).
+  - **The bench's answer: -1.** `s{3,0.5,-1,0}` drew error 0, and real-time
+    samples came ([trial-realtime](traces/2026-11-27-trial-realtime.trace)). A
+    count of 1 was not tried.
+- **The default trigger in real time.**
+  - Page 12 gives Command 3's default trigger, 1, as waiting for the
+    Start/Stop button, and page 35's table marks 1, manual, as the default.
+    Page 12 advises sending 0 almost always, as its real-time example does.
+  - Pages 7 and 8 have a real-time run begin once its command is processed,
+    with any triggering left to the host.
+  - **The bench's answer, for real time: pages 7 and 8.** With no trigger type
+    sent, place 6 read 1, and samples came at once
+    ([trial-default-trigger](traces/2026-11-27-trial-default-trigger.trace)).
+    A stored run with the default trigger was not tried.
 - **The checksum example** on page 21 (lead's working, 2026-11-15):
   - The text names 93H as the checksum of its sample record.
   - The bit pattern printed beneath it ends in 1101 0111, which is D7H.
@@ -350,7 +411,10 @@ was framed with the `s` and a carriage return, except in question 1's tests.
      the manual's table of error codes gives for a channel that does not exist
      (the PDF's page 80, printed B-2).
 6. How fast real-time samples arrive over USB on the hosts that matter.
-   - **Not reached.** No real-time run was started.
+   - **Not settled.** On 2026-11-27, on a MacBook, at two samples a second, ten
+     samples came 0.499 to 0.503 s apart, the first 0.85 s after Command 3
+     ([trial-realtime](traces/2026-11-27-trial-realtime.trace)). That is one
+     slow rate on one host. Faster rates, and the browser, are untried.
 7. How a reply ends: whether a line feed follows its carriage return.
    - **Yes.** Every reply of the session, 71 of 71, ended with `}`, a carriage
      return and a line feed
