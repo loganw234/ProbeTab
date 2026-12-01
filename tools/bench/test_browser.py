@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from fractions import Fraction
 from pathlib import Path
 from unittest import mock
 
@@ -305,6 +306,15 @@ def ts_number(text, name):
     return int(found.group(1))
 
 
+def ts_decimal(text, name):
+    """A constant written as digits, with a decimal point or none, as an exact fraction: ts_number reads
+    whole numbers only."""
+    found = re.search(r"export const " + name + r"(?::[^=]+)? = (\d+(?:\.\d+)?);", text)
+    if found is None:
+        raise AssertionError(f"no decimal constant {name} found")
+    return Fraction(found.group(1))
+
+
 def ts_list(text, name):
     found = re.search(r"export const " + name + r"(?::[^=]+)? = \[([^\]]*)\]", text)
     if found is None:
@@ -340,6 +350,41 @@ class Constants(unittest.TestCase):
     def test_the_converter_knows_the_rehearsal_s_device_by_its_name(self):
         text = ts_text("app/test/rehearsal-device.ts")
         self.assertIn(f'export const MANUFACTURER = "{from_browser.REHEARSAL}";', text)
+
+
+class CollectionConstants(unittest.TestCase):
+    """The collection module's copies of the bench script's choices for a run of its own, held to the script's."""
+
+    TEXT = ts_text("app/src/protocol/collection.ts")
+
+    def test_the_bounds_are_the_bench_script_s(self):
+        for name in ("MAX_RUN_SECONDS", "STATUS_SECONDS", "STATUS_PACKETS", "DRAIN_QUIET_SECONDS", "DRAIN_SECONDS",
+                     "DRAIN_PACKETS", "STORED_MARGIN", "REPLY_BASE_SECONDS", "PACKET_SECONDS", "REPLY_SLACK_PACKETS",
+                     "REPLY_FRAME_BYTES", "REALTIME_SLACK_PACKETS", "REALTIME_PACKET_CEILING"):
+            with self.subTest(name=name):
+                self.assertEqual(ts_decimal(self.TEXT, name), Fraction(repr(getattr(bench, name))))
+
+    def test_the_real_time_sample_count_and_the_number_length_are_the_bench_script_s(self):
+        self.assertEqual([ts_number(self.TEXT, name) for name in ("SAMPLE_VALUES", "NUMBER_LENGTH")],
+                         [bench.SAMPLE_VALUES, bench.NUMBER_LENGTH])
+
+    def test_the_exit_path_re_reads_as_the_bench_script_does(self):
+        self.assertEqual([ts_number(self.TEXT, name) for name in ("RETRIES", "RETRY_MS", "QUIET_MS")],
+                         [bench.RETRIES, bench.RETRY_SECONDS * 1000, bench.QUIET_MS])
+        self.assertEqual(ts_list(self.TEXT, "STARTING"), list(bench.WAITING))
+
+    def test_the_typed_numbers_are_read_by_the_bench_script_s_patterns(self):
+        self.assertIn(f"export const NUMBER = /^{bench.NUMBER.pattern}$/;", self.TEXT)
+        self.assertIn(f"export const WHOLE = /^{bench.WHOLE.pattern}$/;", self.TEXT)
+
+    def test_the_owner_s_recovery_is_the_bench_script_s(self):
+        self.assertIn(f'export const OWNER_RECOVERY = "{bench.OWNER_RECOVERY}";', self.TEXT)
+
+    def test_the_module_imports_nothing_from_the_bench_page(self):
+        imports = re.findall(r'from "([^"]+)"', self.TEXT)
+        self.assertTrue(imports)
+        self.assertEqual([name for name in imports if "bench" in name], [])
+        self.assertEqual(sorted(imports), ["../transport/transport.ts", "./facts.ts", "./status.ts"])
 
 
 if __name__ == "__main__":

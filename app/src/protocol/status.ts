@@ -44,8 +44,10 @@ export interface Status {
 
 const encoder = new TextEncoder();
 
-/** The bytes of a command and its parameters, framed as form says. */
-export function command(number: number, parameters: readonly number[] = [], form: Form = "s-cr"): Uint8Array {
+/** The bytes of a command and its parameters, framed as form says. A number is written as
+ * String makes it; a parameter that is text, such as a sample time typed as 0.10, is written as
+ * it is. */
+export function command(number: number, parameters: readonly (number | string)[] = [], form: Form = "s-cr"): Uint8Array {
   let message = text("command.open") + [number, ...parameters].map(String).join(text("command.separator"))
     + text("command.close");
   if (form === "s-cr" || form === "s") {

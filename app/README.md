@@ -33,6 +33,31 @@ page runs a build of them, which tsc makes (see [The bench page](#the-bench-page
   script sends, and their replies, through any transport. These are Command 7,
   Command 0, Command 1 and Command 9, and the system state decoded as page 45
   of the manual gives it.
+- [src/protocol/collection.ts](src/protocol/collection.ts): the LabPro's own
+  collection on CH1, in its two modes, over the transport interface. It is the
+  bench script's `--stored` and `--realtime` written again.
+  - **A stored run** is Command 3 for POINTS points at sample time S, Command
+    7, a wait of POINTS x S and a margin, Command 7 once, and `g`. It does not
+    wait for done: the unit read busy at 1.94 s and done only after `g`.
+  - **A real-time run** is Command 3 with -1 points, Command 7 picked out from
+    whatever comes, and then samples as they stream, for SECONDS. Each sample is
+    one packet: CH1's value and the time since the one before. The result gives
+    each sample's k, the time since the one before divided by S, and the samples
+    the LabPro skipped before it, k - 1. A k above 1 is never refused: the
+    LabPro skips samples at 0.01 s and 0.002 s, and counts them.
+  - **A stream reader** cuts what comes at each carriage return and keeps what
+    follows the cut, where `readReply` would drop it. It is bounded in seconds
+    and in packets, and no read waits longer than the session's timeout.
+  - **The exit path** follows every way out of a run of the page's own: the
+    normal end, a refusal, Stop, a bound reached, a transport error and an error
+    it does not name. It sends the abort first, drains within a bound, reads
+    Command 7, resets the unit if it is not idle, reads Command 7 again, and
+    names the owner's recovery if the unit is still not idle. Its own failures
+    are recorded and do not stop it.
+  - **After Command 3, an error register that is not 0 is a finding,** and the
+    run goes on. `BenchSession.noErrors` throws, so it is never called there.
+  - The run starts at Command 3. The guard before it is in `session.ts`, and the
+    module imports nothing from `bench/`.
 - [src/protocol/facts.ts](src/protocol/facts.ts) reads the facts from
   [src/generated/labpro-facts.ts](src/generated/labpro-facts.ts).
   - `tools/generate.py` makes that file from `protocol/labpro-facts.toml`.
@@ -40,12 +65,16 @@ page runs a build of them, which tsc makes (see [The bench page](#the-bench-page
 - [src/bench/](src/bench/) is the bench page's code:
   - [session.ts](src/bench/session.ts) takes the bench script's steps, with its
     refusals and its discard: the status, the guarded reset, channel 1,
-    Command 9, and the live reading.
+    Command 9, and the live reading. The guard, the reset and Command 1 are one
+    function that Read CH1 and the two runs share, with the same refusals and
+    discard. `runCollection` is the stored or real-time run after it, through the
+    session's own transport, so that every transfer is recorded.
   - [record.ts](src/bench/record.ts) keeps every transfer for the record the
     page saves. It also gives the device's strings, the serial number masked,
     and the platform and browser from the browser's own hints.
   - [page.ts](src/bench/page.ts) is the glue to the page: its buttons, its log
-    and its Save.
+    and its Save. It holds the two runs' buttons, Stop for a run, the prompt
+    before a tab with a run is closed, and the log in batches.
 - [bench/index.html](bench/index.html) is the page, and
   [tsconfig.build.json](tsconfig.build.json) is how it is built.
 - [index.html](index.html) is the published site's landing page, written for
@@ -55,6 +84,14 @@ page runs a build of them, which tsc makes (see [The bench page](#the-bench-page
   [a simulated LabPro](test/fake-labpro.ts), which replays a fixture from
   `protocol/fixtures/` through [a generated copy](test/generated/fixtures.ts).
   The simulated LabPro shares no code with `src/protocol/`.
+  - [collection.test.ts](test/collection.test.ts) runs the stored and real-time
+    runs against that simulated LabPro, replaying `stored-run.trace` and
+    `realtime-run.trace`, and against a timed device of its own, built on
+    `MemoryTransport`'s device end, which writes packets on cue (a burst after
+    Command 3, a flood after the abort, a Command 7 reply that never comes).
+    That device is in the test file, not in `fake-labpro.ts`. The tests assert
+    the order of the writes and the counts of what was read, never how long
+    anything took, since node runs the test files at the same time.
 - The rehearsal ([below](#the-rehearsal)) puts that simulated LabPro under the
   bench page in a browser:
   - [bench/rehearse.html](bench/rehearse.html) shows the bench page in a frame;
@@ -116,7 +153,7 @@ page runs a build of them, which tsc makes (see [The bench page](#the-bench-page
 The tests need only Node with type stripping, which Node 22.19 has by default.
 From the repository's root:
 
-    node --test app/test/memory.test.ts app/test/status.test.ts app/test/webusb.test.ts app/test/bench.test.ts app/test/rehearsal.test.ts app/test/collect-data.test.ts app/test/collect-history.test.ts app/test/collect-run.test.ts app/test/collect-view.test.ts app/test/collect-page.test.ts
+    node --test app/test/memory.test.ts app/test/status.test.ts app/test/webusb.test.ts app/test/bench.test.ts app/test/collection.test.ts app/test/rehearsal.test.ts app/test/collect-data.test.ts app/test/collect-history.test.ts app/test/collect-run.test.ts app/test/collect-view.test.ts app/test/collect-page.test.ts
 
 The gate's `app` check runs each `app/test/*.test.ts` alone, in a node process
 of its own, and requires node's summary from each. A file that holds no tests,
@@ -153,6 +190,15 @@ transfer kept.
      is kept unless Discard is ticked.
    - **A live reading** needs its interval and either a number of readings or a
      number of seconds. Stop ends it between readings.
+   - **Stored run** takes POINTS and a sample time, typed as text, and
+     **Real-time run** takes a sample time, typed as text, and SECONDS. Each does
+     what Read CH1 does first, then starts the LabPro's own collection with
+     Command 3, and ends by the exit path: the abort, a drain, Command 7, and a
+     reset if the unit is not idle. The sample time goes out as typed. The framing
+     must be `s-cr`, and a run is at most 600 seconds. Stop ends a run, and the
+     exit path follows. **Keep the tab open and in view** while a run is going.
+   - A real-time run's log takes its samples in batches, once a second, and the
+     record holds every transfer.
 4. **Save the record.** It downloads as JSON, only when you click Save.
    `tools/bench/from_browser.py` writes a trace from it, as
    [tools/bench/README.md](../tools/bench/README.md) says.
@@ -196,7 +242,9 @@ came from. `tools/bench/from_browser.py` writes such a record only outside
 against the same stand-in on Node, in the order `page.ts` calls them, so the
 gate fails when those steps and the script drift apart. It does not run
 `page.ts`, whose order it retypes, so a change to that order shows only in the
-rehearsal by hand. The gate does not build the rehearsal, or type-check its two
+rehearsal by hand. **The rehearsal does not run the two collection steps:** the
+simulated LabPro stops at the first command its fixture does not hold, so those
+steps get no replies there. The gate does not build the rehearsal, or type-check its two
 files in `test/`; tsc does both when it builds the rehearsal.
 
 ## The published site
@@ -248,7 +296,9 @@ here. Those settings, and the domain's DNS records, are the owner's.
   - the re-reads;
   - the framings;
   - the guard's states;
-  - the serial rule.
+  - the serial rule;
+  - the collection module's bounds, drain, margins, re-reads, the count of a
+    real-time sample's values and the longest sample time typed.
 
   They are the scripts' own choices, not facts about the LabPro.
 - **A WebUSB read that times out cannot be cancelled.** It stays pending, and
@@ -258,8 +308,21 @@ here. Those settings, and the domain's DNS records, are the owner's.
     [tools/bench/README.md](../tools/bench/README.md) says of the bench script.
   - Whether a LabPro ever answers late is for the bench to show.
 - **A write to the LabPro has no timeout.** A write that never ends cannot be
-  stopped from the page, since Stop acts only in a live reading. Reloading the
-  page then loses the record, unsaved.
+  stopped from the page. That bears on a run: the exit path sends the abort as a
+  write, so an abort write that hangs cannot be recovered by the path, and
+  reloading the page then loses the record, unsaved. The owner's recovery is the
+  unit's Start/Stop button held for 5 seconds.
+- **Stop ends a live reading between readings, and a run within one read's
+  timeout.** A pending read ends only on a packet or at its timeout, 2 seconds,
+  so Stop can take that long. The exit path follows.
+- **A closed tab, a reload or a navigation cannot run the exit path.** The page
+  asks before it lets a tab with a run go, but a tab that is killed cannot be
+  asked, and the unit may then be left collecting. Browsers slow the timers of
+  a hidden tab, so a run, and the wait of a stored run, may run late there.
+- **After an abort, a WebUSB read may still be pending.** WebUSB cannot cancel a
+  read, so the abort is written while one may be waiting, which WebUSB allows,
+  and the drain then reads on. A timeout is not proof that nothing came. This is
+  tested through `MemoryTransport`, not through WebUSB.
 - **Two of the page's inputs are read late, or loosely:**
   - Discard is read when the guard runs, after Command 7's reply, not when Read
     CH1 is pressed.
@@ -278,7 +341,8 @@ here. Those settings, and the domain's DNS records, are the owner's.
   gave them about 0.3 s apart (MEASURED, in a browser pane that was hidden,
   where timers may run late).
 - **The transfers table is redrawn when a step ends,** so it does not grow
-  during a live reading. The log does (MEASURED, in the rehearsal).
+  during a live reading or a run. The log does (MEASURED, in the rehearsal, for
+  a live reading).
 - **Save hands the record to the browser,** which may ask before it saves. In
   the rehearsal, the saved file was the page's bytes exactly (MEASURED,
   SHA-256).

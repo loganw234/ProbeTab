@@ -41,6 +41,20 @@
     <button id="stop" type="button">Stop</button>
   </section>
 
+  <section aria-label="The LabPro's own collection on CH1">
+    <p class="warning">A stored or real-time run starts the LabPro's own collection on CH1. It first does what
+      Read CH1 does, resetting the unit only when it is idle or done. Keep this tab open and in view until the run
+      ends: however a run ends, the page aborts it and resets the unit if it is not idle, and a closed tab, a reload
+      or a tab the browser has hidden cannot. If a run is left going, hold the unit's Start/Stop button down for 5 seconds.
+      Stop (above) ends a run within a read's wait of about 2 seconds, and the exit path follows.</p>
+    <label>Stored run of <input id="points" type="text" inputmode="numeric" size="6" autocomplete="off"> points
+      at <input id="stored-time" type="text" inputmode="decimal" size="10" autocomplete="off"> s</label>
+    <button id="stored" type="button">Stored run</button>
+    <label>Real-time run, one sample every <input id="realtime-time" type="text" inputmode="decimal" size="10"
+      autocomplete="off"> s, for <input id="realtime-seconds" type="number" min="0" step="any"> s</label>
+    <button id="realtime" type="button">Real-time run</button>
+  </section>
+
   <section aria-label="Evidence">
     <button id="save" type="button">Save the record</button>
     <span>A JSON file of every transfer, for <code>tools/bench/from_browser.py</code>.
