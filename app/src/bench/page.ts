@@ -3,10 +3,11 @@
 // tested on Node. The rehearsal (bench/rehearse.html) runs it in a browser against a simulated
 // LabPro; against a LabPro, it first ran on 2026-11-25, in Chrome 158 on Windows.
 
+import type { CollectionResult, CollectionRun } from "../protocol/collection.ts";
 import { count } from "../protocol/facts.ts";
-import { FORMS, type Form } from "../protocol/status.ts";
+import { FORMS, StatusRefused, type Form } from "../protocol/status.ts";
 import { WebUsbTransport, requestLabPro, type USBDeviceLike, type USBLike } from "../transport/webusb.ts";
-import { BenchSession, checkLive, readCh1, type Live } from "./session.ts";
+import { BenchSession, checkCollection, checkLive, readCh1, runCollection, type Live } from "./session.ts";
 import {
   RECORD_FORMAT, RecordingTransport, deviceString, hostOf, localDate, maskSerial,
   type BrowserRecord, type UADataLike,
@@ -34,6 +35,8 @@ const buttons = {
   connect: element<HTMLButtonElement>("connect"),
   status: element<HTMLButtonElement>("status"),
   read: element<HTMLButtonElement>("read"),
+  stored: element<HTMLButtonElement>("stored"),
+  realtime: element<HTMLButtonElement>("realtime"),
   stop: element<HTMLButtonElement>("stop"),
   save: element<HTMLButtonElement>("save"),
   disconnect: element<HTMLButtonElement>("disconnect"),
@@ -42,6 +45,10 @@ const discard = element<HTMLInputElement>("discard");
 const every = element<HTMLInputElement>("every");
 const readings = element<HTMLInputElement>("readings");
 const seconds = element<HTMLInputElement>("seconds");
+const points = element<HTMLInputElement>("points");
+const storedTime = element<HTMLInputElement>("stored-time");
+const realtimeTime = element<HTMLInputElement>("realtime-time");
+const realtimeSeconds = element<HTMLInputElement>("realtime-seconds");
 const log = element<HTMLPreElement>("log");
 const table = element<HTMLTableSectionElement>("transfers");
 
@@ -72,6 +79,8 @@ interface Connection {
 let connection: Connection | null = null;
 let busy = false;
 let stopper: AbortController | null = null;
+/** Whether a run of the LabPro's own collection is in progress: the tab must stay open and in view. */
+let collecting = false;
 
 function settle(): void {
   const open = connection !== null && !connection.closed;
@@ -79,6 +88,8 @@ function settle(): void {
   formChoice.disabled = busy || connection !== null;
   buttons.status.disabled = busy || !open;
   buttons.read.disabled = busy || !open;
+  buttons.stored.disabled = busy || !open;
+  buttons.realtime.disabled = busy || !open;
   buttons.disconnect.disabled = busy || !open;
   buttons.stop.disabled = stopper === null;
   buttons.save.disabled = busy || connection === null || connection.recording.transfers.length === 0;
@@ -192,6 +203,76 @@ buttons.read.addEventListener("click", () => void step(async (open) => {
     say(`differs from the manual: ${finding}`);
   }
 }));
+
+/** A run's totals, and what the exit path met. A refusal that ended the run is thrown, so that the
+ * step says it and the record keeps it. Nothing here runs while a run reads: the run's loop does no
+ * page work, and its log lines come in batches (collection.ts). */
+function report(open: Connection, result: CollectionResult | null): void {
+  if (result === null) {
+    say("stopped before Command 3: no run was started, and nothing more was sent");
+    return;
+  }
+  if (result.kind === "stored") {
+    say(`stored run: ${result.values.length} values${result.stopped ? ", then stopped" : ""}`);
+    if (result.values.length > 0) {
+      say(result.values.join(", "));
+    }
+  } else {
+    const rate = result.ratePerSecond === null ? "no rate" : `${result.ratePerSecond.toFixed(1)} samples a second on arrival`;
+    say(`real-time run: ${result.samples.length} samples, ${result.skipped} skipped by the LabPro, ${rate}`
+      + `${result.stopped ? ", then stopped" : ""}`);
+  }
+  if (result.drained.length > 0) {
+    say(`the drain after the abort read ${result.drained.length} records`);
+  }
+  say(result.idle ? "the unit ended idle" : "THE UNIT DID NOT END IDLE; see the exit path's lines above");
+  for (const trouble of result.trouble) {
+    say(`exit path: ${trouble}`);
+    open.refusals.push(`exit path: ${trouble}`);
+  }
+  for (const finding of open.session.findings) {
+    say(`differs from the manual: ${finding}`);
+  }
+  if (result.refusal !== null) {
+    throw new StatusRefused(result.refusal);
+  }
+}
+
+/** A stored or real-time run: its inputs are checked before Command 7, as a live reading's are, and
+ * the run takes the exit path however it ends. */
+async function collection(open: Connection | null, run: CollectionRun): Promise<void> {
+  if (open === null || open.closed) {
+    return;
+  }
+  checkCollection(open.session, run);
+  stopper = new AbortController();
+  collecting = true;
+  settle();
+  try {
+    const first = await open.session.status();
+    report(open, await runCollection(open.session, first, run, { discard: discard.checked, signal: stopper.signal }));
+  } finally {
+    collecting = false;
+  }
+}
+
+buttons.stored.addEventListener("click", () => void step((open) => collection(open, {
+  kind: "stored", points: points.value.trim(), sampleTime: storedTime.value.trim(),
+})));
+
+buttons.realtime.addEventListener("click", () => void step((open) => collection(open, {
+  kind: "realtime", sampleTime: realtimeTime.value.trim(),
+  seconds: realtimeSeconds.value.trim() === "" ? Number.NaN : Number(realtimeSeconds.value),
+})));
+
+// A closed tab or a navigation cannot run the exit path, so a run that is the page's own asks first.
+// It cannot stop a tab that is killed, and it cannot recover a write that hangs.
+window.addEventListener("beforeunload", (event) => {
+  if (collecting) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
 
 buttons.stop.addEventListener("click", () => {
   stopper?.abort();

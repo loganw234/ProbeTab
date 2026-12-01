@@ -161,7 +161,7 @@ again, with a time on each line.
 ## Placed under Step 5: The browser page
 
 No fact is placed here. Its trace shows steps 1 and 3 again, through WebUSB
-(`session.ts:214-279`, `record.ts:61-71`). It has no descriptor lines, so it
+(`session.ts:235-277` and `:285-323`, `record.ts:61-71`). It has no descriptor lines, so it
 shows no `usb.` descriptor fact.
 
 ## Placed under Step 6: The Quick Setup check

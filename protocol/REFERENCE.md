@@ -332,6 +332,12 @@ high and 200 ms low, from a small board
 | 0.01 s | 546 | 59.6 a second | 0.01 s 177 times; 0.02 s 370 times | [ladder-10ms](traces/2026-12-01-ladder-10ms.trace) |
 | 0.002 s | 533 | 58.2 a second | 0.014 s once; 0.016 s 220 times; 0.018 s 313 times | [ladder-2ms](traces/2026-12-01-ladder-2ms.trace) |
 
+At 0.01 s and 0.002 s, the times since the one before, the rates, and the skipped
+totals and spans below also count the two samples that came after the abort.
+Before the abort alone, the times since the one before were:
+- 0.01 s 176 times and 0.02 s 369 times;
+- 0.014 s once, 0.016 s 220 times and 0.018 s 311 times.
+
 - **Each sample still came in a packet of its own,** and no more than about 59 a
   second came.
 - **Faster than that, the LabPro skips samples, and says so.** Each sample's

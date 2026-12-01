@@ -293,6 +293,28 @@ in packets:
 The bench page takes the same steps in Chrome or Edge, over WebUSB.
 [app/README.md](../../app/README.md) says how to build it and use it.
 
+- **The page's two runs** are `--stored` and `--realtime` over WebUSB, written
+  again in `app/src/protocol/collection.ts` with the script's bounds, refusals
+  and exit path, and held to the script's constants by `test_browser.py`.
+  - **A stored run** takes POINTS and a sample time typed as text. **A
+    real-time run** takes a sample time typed as text and SECONDS.
+  - Both go only with the framing `s-cr`, as the script does, and a run of more
+    than 600 seconds is refused, compared on the typed digits.
+  - The page sends the sample time as typed: `0.10` goes out as `0.10`.
+  - Every transfer goes through the page's recording transport, so the saved
+    record holds the run, and the trace `from_browser.py` writes from it shows
+    what the run was in its own `OUT` lines.
+  - Stop ends a run, and the exit path follows, as it does every way out of a
+    run. It takes effect within one read's wait, 2 seconds, since a WebUSB read
+    cannot be cancelled.
+  - A closed tab, a reload or a hidden tab cannot run the exit path: the page
+    asks before it lets a run's tab go, but it cannot stop a tab that is
+    killed, and a write that hangs cannot be recovered. Holding the unit's
+    Start/Stop button for 5 seconds is then the owner's recovery.
+  - The page logs a real-time run's samples in batches, since at 0.002 s about
+    59 a second come. The record holds every transfer in any case.
+  - The page's rehearsal does not run these steps.
+
 - **`serve.py`** serves `app/bench/`, `app/collect/` and `app/web/`, and
   nothing else.
   - It binds to 127.0.0.1, so no other computer can reach it.
