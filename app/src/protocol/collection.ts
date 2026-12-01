@@ -773,6 +773,7 @@ class Collection {
     others = [];
     this.#look(await this.#readStatus(others, this.#context.signal), "the wait");
     this.#others(others, "the wait's Command 7");
+    this.#checkStop(); // a Stop during that reply: the abort is the next write, never g
     if (!await this.#wire.write(facts.getRequest, "the data request")) {
       throw new StatusRefused("the data request was taken in part");
     }

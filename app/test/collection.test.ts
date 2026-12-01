@@ -569,6 +569,44 @@ test("Stop during a stored run's wait sends no g, and takes the exit path", asyn
   assert.deepEqual(fromThree(outcome).slice(2), [ABORT, SEVEN, RESET, SEVEN]);
 });
 
+test("Stop during the stored run's second Command 7 reply sends no g: the abort is the next write", async () => {
+  const stopper = new AbortController();
+  class StopsAtTheLastPacket implements Transport {
+    readonly name = "stops";
+    #reads = 0;
+    #armed = false;
+    readonly #inner: Transport;
+    constructor(inner: Transport) {
+      this.#inner = inner;
+    }
+    open(): Promise<void> {
+      return this.#inner.open();
+    }
+    close(): Promise<void> {
+      return this.#inner.close();
+    }
+    write(data: Uint8Array): Promise<number> {
+      this.#armed ||= new TextDecoder().decode(data).startsWith("s{3,");
+      return this.#inner.write(data);
+    }
+    async read(timeoutMs: number): Promise<Uint8Array> {
+      const piece = await this.#inner.read(timeoutMs);
+      this.#reads += this.#armed ? 1 : 0;
+      if (this.#reads === 8) { // Command 7's 4 packets after Command 3, then the 4 after the wait: the last
+        stopper.abort();
+      }
+      return piece;
+    }
+  }
+  const outcome = await drive(STORED, {
+    lab: { stored: THREE_VALUES }, signal: stopper.signal, through: (link) => new StopsAtTheLastPacket(link),
+  });
+  const result = stored(outcome);
+  assert.equal(result.stopped, true);
+  assert.ok(!outcome.writes.includes(GET), "g was written after Stop");
+  assert.deepEqual(fromThree(outcome).slice(1), [SEVEN, SEVEN, ABORT, SEVEN, RESET, SEVEN]);
+});
+
 test("a transport error mid-run takes the exit path, the abort first", async () => {
   class Fails implements Transport {
     readonly name = "fails";
