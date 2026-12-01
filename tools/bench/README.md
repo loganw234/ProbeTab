@@ -261,27 +261,31 @@ in packets:
 - **A stored reply** of POINTS values: the packets its values need (14 bytes
   each, from the number form, the separator and a space), with 16 bytes for its
   braces and end, and 4 more; and 5 s and 0.1 s a packet. For 12,000 values that
-  is some 2,630 packets. The packets of a reply came 10 to 14 ms apart.
+  is some 2,630 packets. In the recordings, a reply's packets came at most
+  16 ms apart, 13 ms in the middle. The stored reply's came 10.0 and 5.5 ms
+  apart (`2026-11-27-trial-stored.trace`).
 - **A real-time run:** twice what S allows in SECONDS, and 16 more, for all its
   packets, and never more than `REALTIME_PACKET_CEILING`, 100,000, whatever S
   is. A run that reaches either is refused, by name, and the exit path follows.
-  A 600 s run at 0.002 s would reach the ceiling. The ladder's 10 s runs would
-  not.
+  A 600 s run at 0.002 s would reach the ceiling. The 10 s runs of the
+  2026-12-01 ladder did not: the one at 0.002 s read 537 packets.
 - **The drain:** 2 s of quiet, 10 s, or 64 packets.
 
 **Limits, stated:**
 - The fixtures are the lead's model, built from one run of each mode on one unit
-  and one host, and the tests replay them. No Python 3.11 has run the tests
-  here; the Mac runs 3.11.16.
+  and one host, and the tests replay them. On 2026-12-01 the gate on the
+  owner's MacBook ran them under Python 3.11.16, at 08663ac.
 - The stored margin is a guess beyond a run of 1.1 s and 11 points, which is all
   any recording shows. A `g` reply that has not begun within one read's wait is
   refused, and the exit path then aborts the run, so its points are lost.
 - A sample that comes between the packets of Command 7's reply cannot be
   separated from it: the two join at the first carriage return, and the script
-  refuses that record by name. At faster rates the ladder will show whether it
-  happens.
-- No recording shows a rate faster than 2 samples a second, a second `g`, or what
-  comes after the abort at a fast rate.
+  refuses that record by name. In the 2026-12-01 ladder, down to 0.002 s, it
+  did not happen: Command 7's reply had ended 0.39 s after Command 3, and the
+  first sample came at 0.85 s.
+- No recording shows a second `g`. The 2026-12-01 ladder shows real time down to
+  0.002 s, and what came after each abort: nothing at 1 s and at 0.1 s, and two
+  samples at 0.01 s and at 0.002 s (protocol/REFERENCE.md, Getting data).
 - A stored run's times, by a second `g`, are not read.
 
 ## From the browser
@@ -345,9 +349,9 @@ The gate then holds it to the format and to its hash.
 
 - **The tests show agreement with the fake, not with a LabPro.** The fake is the
   lead's model of a LabPro, built from the facts and the fixtures.
-- **It has run against real hardware in two sessions:** a LabPro, on Windows 11
-  on 2026-11-25 and on macOS 26.6.2 on 2026-11-27, through libusb 1.0.30 on
-  both. The libusb version in a trace's `stack` line is read through ctypes. It
+- **It has run against real hardware in three sessions:** a LabPro, on Windows
+  11 on 2026-11-25, and on macOS 26.6.2 on 2026-11-27 and 2026-12-01, through
+  libusb 1.0.30 each time. The libusb version in a trace's `stack` line is read through ctypes. It
   gave 1.0.30 on both, and is untried on Linux.
 - **Standard USB requests are not in the trace.** pyusb and libusb read the
   device's descriptors and its active configuration, and the script has pyusb
@@ -358,9 +362,9 @@ The gate then holds it to the format and to its hash.
   answer from its cache (BELIEVED).
 - **What CH1's value means is not settled:** a reading in the sensor's units,
   or a raw voltage. On 2026-11-25, CH1 read near the nominal voltages of the
-  cells the owner put on it, with a probe the owner believes reads volts. A
-  sensor that reads in other units, and a
-  metered source, are still needed
+  cells the owner put on it, with a probe the owner believes reads volts. On
+  2026-12-01 the LabPro named the probe then on CH1 `VOLTAGE -10 TO 10(V)`. A
+  sensor that reads in other units, and a metered source, are still needed
   ([protocol/REFERENCE.md](../../protocol/REFERENCE.md), question 4).
 - **The script reads nothing before its first Command 7.** A reply left over
   from an earlier session would be read as this one's. The trace would show

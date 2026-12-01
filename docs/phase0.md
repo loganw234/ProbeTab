@@ -4,7 +4,9 @@ The runbook for the first sessions with a LabPro, on the MacBook. Each step
 says what to run, what to watch for, and what to keep. The first session ran
 on a Windows computer instead, on 2026-11-25; the section on Windows says what
 that needed. A second ran on the MacBook on 2026-11-27: the lead ran the bench
-script over SSH, and the owner ran the browser page.
+script over SSH, and the owner ran the browser page. On 2026-12-01 the lead ran
+a ladder of real-time runs and a read of the sensor's names there, outside this
+runbook's steps (protocol/REFERENCE.md).
 
 [phase0-evidence.md](phase0-evidence.md) is a map of which facts each step's
 trace can settle.

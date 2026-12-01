@@ -4,10 +4,12 @@
 page was written from it before any LabPro had been connected, and it stays the
 manual's account. The first bench session, on 2026-11-25, answered some of the
 questions the manual leaves, and three short trial runs on 2026-11-27 answered
-more. Those answers are in the last section, in the section on disagreements,
-and under "On the bench" in the sections on Command 3 and getting data, each
-linking the recordings in [traces/](traces/FORMAT.md) that show it. Which facts
-a recording shows is in the facts file's statuses.
+more. A ladder of real-time runs, and a read of the names the LabPro gives a
+sensor, followed on 2026-12-01. Those answers are in the last section, in the
+section on disagreements, and under "On the bench" in the sections on Command 3,
+on Commands 115 to 117 and on getting data. Each links the recordings in
+[traces/](traces/FORMAT.md) that show it. Which facts a recording shows is in
+the facts file's statuses.
 
 **Pages.** Each section cites the manual's pages. The values Phase 0's code
 uses are also facts in [labpro-facts.toml](labpro-facts.toml), where the gate
@@ -236,6 +238,44 @@ starts.
 
 Its example shows replies such as `{ +1.94383E+00 }`.
 
+## Commands 115, 116 and 117: what an identified sensor says about itself
+
+Pages 60 to 62. Each takes a channel (1 to 4, 11 or 12), and is for a sensor the
+LabPro has identified. Pages 61 and 62 add that Command 1 must set the channel up
+first, as with `s{1,1,1}`. Page 60's example sends `s{1,1,1,0}` before it too.
+
+- **Command 115,** `{115,channel}`, returns 15 values:
+  - the CBL 2's and the LabPro's significant figures;
+  - a suggested Y-min, Y-max and Y-scale for a graph;
+  - a typical sample rate and number of samples;
+  - the typical operation;
+  - the suggested Command 4 equation;
+  - a warm-up time, in seconds;
+  - that equation's three coefficients;
+  - the sensor's number of calibration pages, and the page in use.
+- **Command 116,** `{116,channel}`, returns the sensor's long name, 20
+  characters.
+- **Command 117,** `{117,channel}`, returns its short name, 12 characters by page
+  62.
+- **The manual names no command that returns a sensor's ID number.** Command 119
+  selects another of a sensor's calibration pages (page 63). It has not been
+  tried.
+
+**On the bench,** on 2026-12-01, on the MacBook, after `s{1,1,1}`, with the
+owner's probe on CH1 ([sensor-ch1](traces/2026-12-01-sensor-ch1.trace)):
+- `s{116,1}` drew `"VOLTAGE -10 TO 10(V)"`, then a carriage return and a line
+  feed, in one packet 17 ms later.
+- `s{117,1}` drew `"VOLTAGE(V)          "`: 20 characters, ten of them spaces.
+  See the section on disagreements.
+- `s{115,1}` drew 15 values in four packets: 4, 5, -10, 10, 2, 0.1, 180, 2, -1, 0,
+  0, 1, 0, 0 and 0.
+  - The eighth, the operation, is 2, Command 1's ±10 V reading.
+  - The ninth, the equation, is -1, with coefficients 0, 1 and 0.
+  - Page 60 does not say what -1 means here. Page 76 says the voltage sensor
+    loads no conversion equation.
+- The names come in double quotes. They end, as every reply does, with a carriage
+  return and a line feed.
+
 ## Getting data
 
 Pages 7, 8, 21, 22, 24, 44 and 45.
@@ -261,7 +301,9 @@ libusb 1.0.30):
     zero bytes. The second value is the time since the sample before: 0 for the
     first, then 0.5 ([trial-realtime](traces/2026-11-27-trial-realtime.trace)).
   - They came on bulk reads alone. No `g` was sent.
-  - Whether a sample the host reads late is lost is untested.
+  - Whether a sample the host reads late is lost was untested then. The
+    2026-12-01 ladder below shows the LabPro skipping samples, and counting
+    them.
 - **Non-real time:**
   - `g` and a carriage return, without the `s`, drew all 11 points of a stored
     run in braces, in one reply of three packets, 16 ms after it was sent
@@ -277,6 +319,51 @@ libusb 1.0.30):
     Ten samples had come. Whether page 45's count means real time, where the
     unit keeps only the latest sample (page 7), is not shown: no stored run was
     stopped early.
+
+**On the bench,** on 2026-12-01, on the MacBook (pyusb 1.3.1, libusb 1.0.30),
+came a ladder of real-time runs of 10 s each. CH1 held a square wave, 200 ms
+high and 200 ms low, from a small board
+([tools/bench/signal/](../tools/bench/signal/README.md)).
+
+| Sample time | Samples before the abort | Rate on arrival | Time since the one before | Recording |
+|---|---|---|---|---|
+| 1 s | 10 | 1.0 a second | 1 s each time | [ladder-1000ms](traces/2026-12-01-ladder-1000ms.trace) |
+| 0.1 s | 92 | 10.0 a second | 0.1 s each time | [ladder-100ms](traces/2026-12-01-ladder-100ms.trace) |
+| 0.01 s | 546 | 59.6 a second | 0.01 s 177 times; 0.02 s 370 times | [ladder-10ms](traces/2026-12-01-ladder-10ms.trace) |
+| 0.002 s | 533 | 58.2 a second | 0.014 s once; 0.016 s 220 times; 0.018 s 313 times | [ladder-2ms](traces/2026-12-01-ladder-2ms.trace) |
+
+- **Each sample still came in a packet of its own,** and no more than about 59 a
+  second came.
+- **Faster than that, the LabPro skips samples, and says so.** Each sample's
+  time since the one before counts the sample times since the last one sent.
+  - At 0.01 s it skipped 370 of 918.
+  - At 0.002 s it skipped 4,050 of 4,585.
+- **The count agrees with the Mac's clock.** From the first sample to the last,
+  the sum of the times since the one before was:
+  - 9.100 s at 0.1 s, against 9.101 s by the Mac's arrival times;
+  - 9.168 s at 0.002 s, against 9.169 s;
+  - 9.170 s at 0.01 s, against 9.181 s.
+
+  Against the count, each arrival ran 0 to 13.6 ms late at 0.01 s, and 0 to
+  4.4 ms late at 0.002 s. So this check would miss a single sample left out of
+  the count there, though not a count that went wrong often.
+- **The square wave fits the count, as far as it can tell.** Place each sample
+  at the running sum of those times. Allow each change of level anywhere between
+  the two samples either side of it. Then every change fits one phase of the
+  0.2 s half-period, at 0.01 s and, within 0.58 ms, at 0.002 s. With the
+  allowance, that fit would catch a single uncounted sample only some of the
+  time. A count kept wrong for long would not fit at all.
+- **Before and after the samples:**
+  - In each run, Command 7's reply ended 0.39 s after Command 3, and the first
+    sample came at 0.85 s.
+  - After the abort, at 0.01 s and at 0.002 s, two samples came, then nothing,
+    and the unit read done.
+- **Whether the limit is the LabPro's or this host's is not known.** In these
+  runs the packets of each Command 7 reply came 10 to 15 ms apart, 13 ms in the
+  middle. That is closer than the samples' middle gaps: 16.7 ms at 0.01 s, and
+  17.1 ms at 0.002 s.
+- A short run at 0.01 s before the ladder shows the same skipping
+  ([signal-check-2](traces/2026-12-01-signal-check-2.trace)).
 
 ## Where the manual disagrees with itself
 
@@ -349,6 +436,13 @@ Each is a question for the bench, not something to code around.
   as 16 bits, then that it is padded with zeros to 16 bytes, and page 24 says
   16 bytes. This page reads the bits as one channel's reading and the bytes as
   the padded record; the bench decides.
+- **The short name's length.**
+  - Page 62 gives Command 117's reply as a 12-character string.
+  - **The bench's answer: 20.** `s{117,1}` drew `"VOLTAGE(V)          "`,
+    ten characters of name and ten spaces. That is as long as Command 116's long
+    name ([sensor-ch1](traces/2026-12-01-sensor-ch1.trace)).
+- **A copied caption.** Page 60 captions Command 115's example as a request for
+  the system status registers, which is Command 7's.
 
 ## What Phase 0 has to settle
 
@@ -382,7 +476,10 @@ was framed with the `s` and a carriage return, except in question 1's tests.
    voltage, with known voltages from a bench supply.
    - **Not settled.** The owner's probe, which the owner believes is a voltage
      probe, was on the port the owner names as CH1, and Command 1 set it up
-     with operation 1. What the probe was put on, and when its contact held or
+     with operation 1. On 2026-12-01 the LabPro itself named the probe then on
+     CH1 `VOLTAGE -10 TO 10(V)`
+     ([sensor-ch1](traces/2026-12-01-sensor-ch1.trace)). The recordings do not
+     show that it was the same probe. What the probe was put on, and when its contact held or
      slipped, are the owner's account; the recordings hold only the readings.
      CH1 read:
      - about -0.02 with the probe's clips together, at 0 V
@@ -411,10 +508,23 @@ was framed with the `s` and a carriage return, except in question 1's tests.
      the manual's table of error codes gives for a channel that does not exist
      (the PDF's page 80, printed B-2).
 6. How fast real-time samples arrive over USB on the hosts that matter.
-   - **Not settled.** On 2026-11-27, on a MacBook, at two samples a second, ten
-     samples came 0.499 to 0.503 s apart, the first 0.85 s after Command 3
-     ([trial-realtime](traces/2026-11-27-trial-realtime.trace)). That is one
-     slow rate on one host. Faster rates, and the browser, are untried.
+   - **On a MacBook, with pyusb: at most about 59 a second.**
+     - On 2026-12-01, real time at 1 s and 0.1 s brought every sample.
+     - At 0.01 s and 0.002 s, about 59 a second came, one to a packet. The
+       LabPro skipped the rest, and counted them in each sample's time since the
+       one before ([ladder-10ms](traces/2026-12-01-ladder-10ms.trace),
+       [ladder-2ms](traces/2026-12-01-ladder-2ms.trace); see Getting data).
+     - On 2026-11-27, at two samples a second, ten came 0.499 to 0.503 s apart,
+       the first 0.85 s after Command 3
+       ([trial-realtime](traces/2026-11-27-trial-realtime.trace)).
+   - The manual estimates 1,000 a second for real time over USB (page 24, the
+     facts file's `realtime.usb_max_rate`). Page 23 speaks of binary data at
+     about one sample a millisecond, and no recording has tried binary mode.
+   - **Not settled:**
+     - on Windows;
+     - in the browser;
+     - in binary mode;
+     - whether the limit is the LabPro's or the host's.
 7. How a reply ends: whether a line feed follows its carriage return.
    - **Yes.** Every reply of the session, 71 of 71, ended with `}`, a carriage
      return and a line feed

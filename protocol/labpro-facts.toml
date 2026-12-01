@@ -128,7 +128,7 @@ source = "trm"
 page = 24
 evidence = "we should have a limit of 1k samples per second for RT mode for 1 to 6 channels active."
 status = "manual"
-note = "The manual's estimate for an unloaded USB bus, not a measurement. Page 23 says real-time binary data goes one sample per 64-byte USB packet by default, roughly 1 sample/ms; that this is the reason for the limit is the lead's reading."
+note = "The manual's estimate for an unloaded USB bus, not a measurement. Page 23 says real-time binary data goes one sample per 64-byte USB packet by default, roughly 1 sample/ms; that this is the reason for the limit is the lead's reading. On 2026-12-01, on a MacBook, ASCII real time came one sample to a packet and at no more than about 59 samples a second (2026-12-01-ladder-10ms.trace and 2026-12-01-ladder-2ms.trace). Binary mode is not tried, so this stays manual."
 
 [[realtime.serial_max_rate]]
 channels = "1"
@@ -299,6 +299,33 @@ page = 48
 evidence = "Command 9 Request Channel Data"
 status = "bench"
 trace = "2026-11-25-ch1-9v.trace"
+
+[command.request_setup_information]
+value = 115
+source = "trm"
+page = 60
+evidence = "Command 115 Request Set-up Information"
+status = "bench"
+trace = "2026-12-01-sensor-ch1.trace"
+note = "For an auto-ID sensor on a channel only. By page 60's table its reply holds 15 values, among them the suggested Command 4 equation and its three coefficients. Page 60 captions its example as a request for the system status registers, a slip. In this trace s{115,1}, after s{1,1,1} and Commands 116 and 117, drew 15 values in braces over four packets, then a carriage return and a line feed. For the owner's probe on CH1 the eighth, the operation, read 2."
+
+[command.request_long_sensor_name]
+value = 116
+source = "trm"
+page = 61
+evidence = "Command 116 Request Long Sensor Name"
+status = "bench"
+trace = "2026-12-01-sensor-ch1.trace"
+note = "Page 61: a 20 character string, for an auto-ID sensor, once Command 1 has set the channel up. In this trace s{116,1}, after s{1,1,1}, drew VOLTAGE -10 TO 10(V) in double quotes, then a carriage return and a line feed: 20 characters, for the owner's probe on CH1."
+
+[command.request_short_sensor_name]
+value = 117
+source = "trm"
+page = 62
+evidence = "Command 117 Request Short Sensor Name"
+status = "bench"
+trace = "2026-12-01-sensor-ch1.trace"
+note = "Page 62: a 12 character string, for an auto-ID sensor, once Command 1 has set the channel up. In this trace s{117,1} drew VOLTAGE(V) and ten spaces in double quotes, then a carriage return and a line feed: 20 characters, not 12. protocol/REFERENCE.md lists it among the disagreements."
 
 [command.prefix]
 value = "s"

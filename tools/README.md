@@ -17,6 +17,8 @@
   - the bench script, and the fake LabPro its tests run against;
   - the browser bench page's server, and the converter from its records to
     traces;
-  - how to set them up.
+  - how to set them up;
+  - [signal/](bench/signal/README.md): a square-wave program for an RP2040 or
+    RP2350 board, the signal for the real-time rate ladder.
 
 Its licence is the one the folder table in [README.md](../README.md) gives it.

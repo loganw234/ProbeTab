@@ -15,6 +15,12 @@ the traces would hold, not what they do. **Every expected outcome about the unit
 in it is BELIEVED.** What the first bench session, on 2026-11-25, settled is in
 [protocol/REFERENCE.md](../protocol/REFERENCE.md), and the facts' statuses say
 which facts its recordings show.
+- **Later sessions** ran outside the runbook's steps: trial runs on 2026-11-27,
+  and a ladder of real-time runs and a read of the sensor's names on
+  2026-12-01.
+- They reached some facts this map lists as not reached, among them Command 3
+  and real-time collection.
+- The facts' statuses, not this map, say which are now `bench`.
 
 **The runbook it maps** has the four suggestions this map once made adopted:
 step 3's two further Command 1 runs and the applied voltages, step 2's other
