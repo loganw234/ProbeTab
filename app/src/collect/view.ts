@@ -1,15 +1,20 @@
 // What the page shows, worked out as plain data from the run's state. page.ts only copies this
 // into the page, so that Node can hold the words, and above all the marks that say practice
 // readings are made up, wherever they are shown, live or restored.
+//
+// The unit follows the run on show (its storedUnit), or the connected source when no run is shown:
+// degrees for a practice run, with the °F choice, and volts for a LabPro's, which the choice never
+// touches.
 
 import { graphSvg } from "./graph.ts";
-import { formatTemp, unitLabel } from "./units.ts";
+import { formatReading, quantityName, shownUnitLabel } from "./units.ts";
 import {
-  CLEAR_NOTE, CONNECT_NOTE, DEFAULT_SETTINGS, MADE_UP_CAPTION, MADE_UP_PILL, NO_STORAGE_LINE, POWER_LEAD, POWER_SENTENCE,
-  PRACTICE_BANNER, SAVE_FIRST, duration, localStamp, plural,
+  CLEAR_NOTE, COLLECTING_LABPRO, CONNECTED_CHIP, CONNECTING_CHIP, CONNECTING_MESSAGE, CONNECT_NOTE, DEFAULT_SETTINGS,
+  MADE_UP_CAPTION, MADE_UP_PILL, NO_STORAGE_LINE, POWER_LEAD, POWER_SENTENCE, PRACTICE_BANNER, SAVE_FIRST, duration,
+  localStamp, plural, probeChip, readyLabPro, splitProblem,
 } from "./words.ts";
 import type { Phase } from "./collector.ts";
-import type { KeptRun, Unit } from "./types.ts";
+import type { KeptRun, StoredUnit, Unit } from "./types.ts";
 
 /** What the view needs of the collector. */
 export interface Situation {
@@ -21,6 +26,14 @@ export interface Situation {
   /** True once a source is connected, and whether it makes up its readings. */
   readonly connected: boolean;
   readonly connectedPractice: boolean;
+  /** True while a LabPro is being connected. */
+  readonly connecting?: boolean;
+  /** The words of the last problem: plain words, a line break, the reason. */
+  readonly problem?: string | null;
+  /** The channel the voltage probe is on, as the page names it from the facts: "CH1". */
+  readonly channel?: string;
+  /** The unit of the connected source's readings, for when no run is shown. */
+  readonly connectedUnit?: StoredUnit;
 }
 
 export interface Chip {
@@ -42,6 +55,15 @@ export interface View {
   readonly powerLead: string | null;
   readonly powerDetail: string | null;
   readonly connectNote: string | null;
+  /** The last problem: plain words, and the technical reason for a line of its own, smaller. */
+  readonly problem: { readonly plain: string; readonly reason: string | null } | null;
+  /** True while a LabPro is being connected: Connect stays, and does nothing. */
+  readonly connectDisabled: boolean;
+  /** What is measured, for the label of the big reading: "Temperature" or "Voltage". */
+  readonly quantity: string;
+  readonly sectionLabel: string;
+  /** False while the reading is in volts: the °F box does not apply to it. */
+  readonly showUnitChoice: boolean;
   readonly show: {
     readonly connect: boolean;
     readonly practice: boolean;
@@ -90,39 +112,47 @@ export function viewOf(s: Situation, powerText: string): View {
   const run = s.run;
   const shownRun = s.phase === "collecting" || s.phase === "finished" ? run : null;
   const practice = shownRun !== null ? shownRun.practice : s.connected && s.connectedPractice;
+  const stored: StoredUnit = shownRun !== null ? shownRun.storedUnit : s.connectedUnit ?? "C";
   const readings = shownRun === null ? [] : shownRun.readings;
   const last = readings[readings.length - 1];
   const first = readings[0];
   const before = s.phase === "before";
-  const label = unitLabel(s.unit);
+  const label = shownUnitLabel(stored, s.unit);
+  const channel = s.channel ?? "its channel";
 
   const chips: Chip[] = [];
   if (before) {
-    chips.push({ text: "LabPro: not connected", ok: false });
+    chips.push(s.connecting === true ? { text: CONNECTING_CHIP, ok: false } : { text: "LabPro: not connected", ok: false });
   } else if (practice) {
     chips.push({ text: "No LabPro: practice with made-up readings", ok: false });
+  } else if (s.connected) {
+    chips.push({ text: CONNECTED_CHIP, ok: true }, { text: probeChip(channel), ok: true });
+  } else {
+    chips.push({ text: "LabPro: not connected", ok: false });
   }
 
   let message = "";
   if (before) {
-    message = POWER_SENTENCE;
+    message = s.connecting === true ? CONNECTING_MESSAGE : POWER_SENTENCE;
   } else if (s.phase === "ready") {
-    message = "Ready. Press Start, and made-up temperature readings will appear.";
+    message = practice || !s.connected || s.connectedPractice
+      ? "Ready. Press Start, and made-up temperature readings will appear."
+      : readyLabPro(channel);
   } else if (s.phase === "collecting") {
-    message = "Collecting readings. Press Stop to end the run early.";
+    message = practice ? "Collecting readings. Press Stop to end the run early." : COLLECTING_LABPRO;
   } else if (run !== null) {
     message = sentence(run, s.restored);
   }
 
   const settings = shownRun === null ? DEFAULT_SETTINGS : shownRun.settings;
   const rows: Row[] = readings
-    .map((r, i) => ({ time: String(r.t), value: formatTemp(r.v, s.unit), newest: i === readings.length - 1 }))
+    .map((r, i) => ({ time: String(r.t), value: formatReading(r.v, stored, s.unit), newest: i === readings.length - 1 }))
     .reverse();
 
   let detail = "No readings yet.";
   if (first !== undefined && last !== undefined) {
-    const start = formatTemp(first.v, s.unit);
-    const now = formatTemp(last.v, s.unit);
+    const start = formatReading(first.v, stored, s.unit);
+    const now = formatReading(last.v, stored, s.unit);
     detail =
       s.phase === "collecting"
         ? `It started at ${start} ${label} and is now ${now} ${label}.`
@@ -141,6 +171,11 @@ export function viewOf(s: Situation, powerText: string): View {
     powerLead: before ? POWER_LEAD : null,
     powerDetail: before ? powerText : null,
     connectNote: before ? CONNECT_NOTE : null,
+    problem: s.problem === undefined || s.problem === null ? null : splitProblem(s.problem),
+    connectDisabled: s.connecting === true,
+    quantity: quantityName(stored),
+    sectionLabel: `The ${quantityName(stored).toLowerCase()} now`,
+    showUnitChoice: stored !== "V",
     show: {
       connect: before,
       practice: before,
@@ -157,13 +192,13 @@ export function viewOf(s: Situation, powerText: string): View {
       max: settings.forSeconds,
       label: `${last === undefined ? 0 : last.t} of ${settings.forSeconds} seconds`,
     },
-    big: last === undefined ? "– –" : formatTemp(last.v, s.unit),
+    big: last === undefined ? "– –" : formatReading(last.v, stored, s.unit),
     bigUnit: last === undefined ? "" : ` ${label}`,
     sub,
     pill: practice ? MADE_UP_PILL : null,
-    graph: graphSvg(readings, { unit: s.unit, forSeconds: settings.forSeconds, practice }),
+    graph: graphSvg(readings, { unit: s.unit, forSeconds: settings.forSeconds, practice, stored }),
     graphCaption: `${practice ? MADE_UP_CAPTION + " " : ""}${detail}`,
-    tempHeader: `Temperature (${label})`,
+    tempHeader: `${quantityName(stored)} (${label})`,
     tableCaption: `${practice ? MADE_UP_CAPTION + " " : ""}Newest at the top.`,
     rows,
     emptyRow: rows.length === 0,

@@ -170,3 +170,36 @@ test("the file's name says practice for a practice run, and the start in the com
   assert.equal(fileName({ ...RUN, practice: false }), "probetab-run-2026-11-19-2014.csv");
   assert.equal(fileName({ ...RUN, startedAt: "not a time" }), "probetab-practice-run-unknown-time.csv");
 });
+
+// -- volts ---------------------------------------------------------------------------------------------------
+
+import { formatReading, formatVolts, inShownUnit, shownUnitLabel } from "../src/collect/units.ts";
+
+test("a voltage is rounded to 0.01 V, and no unit choice converts it", () => {
+  assert.equal(formatVolts(2.9714), "2.97");
+  assert.equal(formatVolts(2.976), "2.98");
+  assert.equal(formatVolts(-0.0291), "-0.03");
+  assert.equal(formatVolts(-0.004), "0.00", "no minus sign on a zero");
+  assert.equal(formatVolts(0), "0.00");
+  for (const unit of ["C", "F"] as const) {
+    assert.equal(formatReading(3, "V", unit), "3.00");
+    assert.equal(inShownUnit(3, "V", unit), 3);
+    assert.equal(shownUnitLabel("V", unit), "V");
+  }
+  assert.equal(formatReading(75, "C", "F"), "167.0", "a temperature still converts, once");
+});
+
+test("a volts run's file: the column names first, Voltage (V), to 0.01 V, oldest first, in either °F choice", () => {
+  const run = {
+    practice: false, startedAt: "2026-12-02T17:00:00.000Z", storedUnit: "V" as const,
+    readings: [{ t: 0, v: 2.9714 }, { t: 5, v: -0.0291 }] as Reading[],
+  };
+  for (const unit of ["C", "F"] as const) {
+    assert.equal(toCsv(run, unit), BOM + "Time (s),Voltage (V)\r\n0,2.97\r\n5,-0.03\r\n", unit);
+  }
+  assert.ok(!toCsv(run, "F").includes("PRACTICE"));
+  assert.match(fileName(run), /^probetab-run-/);
+  // A run that does not say its unit is Celsius, as every file was before.
+  assert.equal(toCsv({ practice: false, startedAt: run.startedAt, readings: [{ t: 0, v: 75 }] }, "C"),
+    BOM + "Time (s),Temperature (°C)\r\n0,75.0\r\n");
+});

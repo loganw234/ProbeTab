@@ -39,8 +39,92 @@ export const POWER_SENTENCE =
   "Give the LabPro power: plug in its power supply, or put batteries in it. Then plug it into this computer with its USB cable.";
 export const POWER_LEAD = "It takes:";
 
+/** Beside the Connect button. It holds no figure: what the LabPro does is in the facts. */
 export const CONNECT_NOTE =
-  "Connecting a LabPro comes after its first test on the bench. Until then, you can practise with made-up readings.";
+  "Connecting works in Chrome or Edge, with the voltage probe for now. Or you can practise with made-up readings.";
+
+/** While the browser's list of devices, and the first exchanges with the LabPro, are going. */
+export const CONNECTING_MESSAGE = "Connecting to the LabPro. If the browser shows a list, choose the LabPro in it.";
+export const CONNECTING_CHIP = "LabPro: connecting";
+export const CONNECTED_CHIP = "LabPro: connected";
+export const COLLECTING_LABPRO =
+  "Collecting readings. Keep this tab open and in view. Press the red Stop button to end the run early.";
+
+/** What the person is asked before the LabPro's held data is erased, so that a run can begin. */
+export const DISCARD_QUESTION =
+  "The LabPro holds readings that were never copied from it. Connecting erases them. Erase them and connect?";
+
+/** The voltage probe's chip, for the channel the facts name. */
+export function probeChip(channel: string): string {
+  return `Voltage probe on ${channel}`;
+}
+
+export function readyLabPro(channel: string): string {
+  return `Ready. Press Start to read the voltage on ${channel}.`;
+}
+
+// -- problems: plain words, a line break, then the technical reason ------------------------------------
+
+/** Plain words for the person, then the technical reason on a line of its own. A reason may be absent. */
+export function joinProblem(plain: string, reason: string | null): string {
+  return reason === null ? plain : plain + "\n" + reason;
+}
+
+export function splitProblem(problem: string): { readonly plain: string; readonly reason: string | null } {
+  const at = problem.indexOf("\n");
+  return at < 0 ? { plain: problem, reason: null } : { plain: problem.slice(0, at), reason: problem.slice(at + 1) };
+}
+
+/** A problem in the words the person reads. Its message is joinProblem's. */
+export class ScreenProblem extends Error {
+  readonly plain: string;
+  readonly reason: string | null;
+  constructor(plain: string, reason: string | null) {
+    super(joinProblem(plain, reason));
+    this.name = "ScreenProblem";
+    this.plain = plain;
+    this.reason = reason;
+  }
+}
+
+export function describeError(error: unknown): string {
+  return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+}
+
+/** Any error as words for the person: its own words if it has them, else a general sentence and the
+ * error as the reason. */
+export function problemOf(error: unknown): string {
+  return error instanceof ScreenProblem
+    ? error.message
+    : joinProblem("Something went wrong, so the LabPro is not connected.", describeError(error));
+}
+
+/** The words as a ScreenProblem, for a place that throws it. */
+export function screenProblem(words: string): ScreenProblem {
+  const { plain, reason } = splitProblem(words);
+  return new ScreenProblem(plain, reason);
+}
+
+export const NO_WEBUSB = joinProblem(
+  "This browser cannot connect to a LabPro. Use Chrome or Edge on a computer.",
+  "navigator.usb is missing: the browser offers no WebUSB on this page",
+);
+export const NO_CHOICE = joinProblem(
+  "No LabPro was chosen, so nothing is connected. Press Connect and choose the LabPro in the list the browser shows.",
+  "the browser's list of devices closed with nothing chosen",
+);
+/** `reason` is what the browser said. */
+export function wontOpen(reason: string): string {
+  return joinProblem(
+    "The browser could not open the LabPro. Another tab or program may be using it: close it and try again. "
+    + "On Windows, the LabPro may first need the WinUSB driver bound to it.",
+    reason,
+  );
+}
+export const UNPLUGGED = joinProblem(
+  "The LabPro was unplugged. Readings already taken are kept. Plug it in and press Connect again.",
+  "the browser reported the USB device disconnected",
+);
 
 export const PRACTICE_BANNER = "PRACTICE. Every reading on this page is made up. None was measured.";
 export const MADE_UP_PILL = "made up";

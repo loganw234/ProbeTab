@@ -70,3 +70,39 @@ export class ManualTimers implements Timers {
     return count;
   }
 }
+
+import type { Reading, ReadingSource, Settings, StoredUnit } from "../src/collect/types.ts";
+
+/** A source the test drives by hand: the screen's callbacks are kept, and the test gives readings and ends. */
+export class FakeSource implements ReadingSource {
+  readonly practice: boolean;
+  readonly unit: StoredUnit;
+  busy = false;
+  started = 0;
+  stopped = 0;
+  onReading: ((reading: Reading) => void) | null = null;
+  onEnd: ((problem: string | null) => void) | null = null;
+
+  constructor(options: { practice?: boolean; unit?: StoredUnit } = {}) {
+    this.practice = options.practice ?? false;
+    this.unit = options.unit ?? "V";
+  }
+
+  start(_settings: Settings, onReading: (reading: Reading) => void, onEnd: (problem: string | null) => void): void {
+    this.started += 1;
+    this.onReading = onReading;
+    this.onEnd = onEnd;
+  }
+
+  stop(): void {
+    this.stopped += 1;
+  }
+
+  emit(t: number, v: number): void {
+    this.onReading?.({ t, v });
+  }
+
+  end(problem: string | null): void {
+    this.onEnd?.(problem);
+  }
+}

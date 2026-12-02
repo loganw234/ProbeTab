@@ -138,6 +138,13 @@ export interface Context {
   /** Stop. A run stops at its next step, or within one read's timeout, and takes the exit path. */
   readonly signal?: AbortSignal | undefined;
   readonly bounds?: Bounds;
+  /** A longest run of the caller's own, in seconds, in place of MAX_RUN_SECONDS: the classroom screen
+   * runs up to 30 minutes. The bench page and script give none, and keep MAX_RUN_SECONDS. */
+  readonly maxSeconds?: number | undefined;
+  /** Called with each real-time sample that is kept, after it is kept. It only observes: a throw
+   * from it ends the run as a refusal, through the exit path, as any throw inside a run does. The
+   * caller ends a run by its own signal, never through this. */
+  readonly onSample?: ((sample: RealtimeSample) => void) | undefined;
 }
 
 /** What every run gives back. A run whose Command 3 was attempted always ends by the exit path. */
@@ -231,10 +238,15 @@ function must(written: string): Decimal {
 /**
  * Refuses a run that would not be safe or that the LabPro would refuse, before anything is sent:
  * a framing other than s-cr, a timeout under 1 ms, a sample time or points out of range, and a run
- * of more than MAX_RUN_SECONDS, compared on the typed digits and not on floats.
+ * of more than maxSeconds (MAX_RUN_SECONDS unless the caller gives its own), compared on the typed
+ * digits and not on floats.
  */
-export function checkRun(run: CollectionRun, form: Form, timeoutMs: number): void {
+export function checkRun(run: CollectionRun, form: Form, timeoutMs: number,
+  maxSeconds: number = MAX_RUN_SECONDS): void {
   lookUp();
+  if (!(Number.isFinite(maxSeconds) && maxSeconds > 0)) {
+    throw new StatusRefused(`a longest run of ${maxSeconds} seconds is not a number of seconds above 0`);
+  }
   const mode = run.kind === "stored" ? "a stored run" : "a real-time run";
   if (form !== "s-cr") {
     throw new StatusRefused(`${mode} goes only with the framing s-cr, the only framing recorded for Command 3 and `
@@ -268,15 +280,18 @@ export function checkRun(run: CollectionRun, form: Form, timeoutMs: number): voi
     throw new StatusRefused(`a sample time of ${typed} is outside ${low} to ${high} seconds `
       + `(${cite("collection.sample_time_min")}; ${cite("collection.sample_time_max")})`);
   }
-  const longest = BigInt(MAX_RUN_SECONDS);
+  // The words name the ceiling used: MAX_RUN_SECONDS by name, or the caller's own by its number.
+  const ceiling = maxSeconds === MAX_RUN_SECONDS ? "MAX_RUN_SECONDS" : `the caller's own ceiling of ${maxSeconds} seconds`;
+  const longest = must(String(maxSeconds));
   if (run.kind === "stored" && points !== null) {
-    if (sample.digits * BigInt(points) > longest * 10n ** BigInt(sample.scale)) {
-      throw new StatusRefused(`a run of ${points} points of ${typed} s is longer than ${MAX_RUN_SECONDS} seconds, `
-        + `the most the page runs (MAX_RUN_SECONDS)`);
+    if (sample.digits * BigInt(points) * 10n ** BigInt(longest.scale)
+      > longest.digits * 10n ** BigInt(sample.scale)) {
+      throw new StatusRefused(`a run of ${points} points of ${typed} s is longer than ${maxSeconds} seconds, `
+        + `the most the page runs (${ceiling})`);
     }
-  } else if (run.kind === "realtime" && compare(must(String(run.seconds)), must(String(MAX_RUN_SECONDS))) > 0) {
-    throw new StatusRefused(`a run of ${run.seconds} seconds is longer than ${MAX_RUN_SECONDS}, the most the page `
-      + `runs (MAX_RUN_SECONDS)`);
+  } else if (run.kind === "realtime" && compare(must(String(run.seconds)), longest) > 0) {
+    throw new StatusRefused(`a run of ${run.seconds} seconds is longer than ${maxSeconds}, the most the page `
+      + `runs (${ceiling})`);
   }
 }
 
@@ -900,6 +915,7 @@ class Collection {
     if (this.#wire.now() - this.#lastFlush >= this.#bounds.logBatchMs) {
       this.#flush();
     }
+    this.#context.onSample?.(sample); // last: it only observes, and a throw from it ends the run
     return false;
   }
 
@@ -1049,6 +1065,6 @@ class Collection {
  * result's refusal, and the exit path has run.
  */
 export async function collect(run: CollectionRun, context: Context): Promise<CollectionResult> {
-  checkRun(run, context.form, context.timeoutMs);
+  checkRun(run, context.form, context.timeoutMs, context.maxSeconds);
   return new Collection(run, context).go();
 }
