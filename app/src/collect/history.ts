@@ -3,12 +3,15 @@
 // missing (a private window), full, or blocked, and the page must work without it.
 //
 // Stored data of an unknown version or shape is ignored, never trusted and never a failure.
-// Readings are stored as the source gave them: the °F choice is kept apart, under its own key.
+// Readings are stored as the source gave them, in the run's storedUnit (C or V): the °F choice is
+// kept apart, under its own key.
 //
 // Two tabs share the one key. Each saves after every reading, so a run in one can overwrite the
-// run the other kept. That is a stated limit, not handled here.
+// run the other kept. That is a stated limit, not handled here. So is an older copy of this page
+// still open in a tab: it keeps the same key, reads a kept V run as no run, and can then replace it
+// without the question.
 
-import type { End, KeptRun, Reading, Unit } from "./types.ts";
+import type { End, KeptRun, Reading, StoredUnit, Unit } from "./types.ts";
 
 export const RUN_KEY = "probetab.collect.lastRun.v1";
 export const UNIT_KEY = "probetab.collect.unit.v1";
@@ -22,6 +25,8 @@ export interface StorageLike {
 }
 
 const ENDS: readonly string[] = ["open", "done", "stopped"];
+/** The units a kept run may be in. A run of any other unit is never taken. */
+const STORED_UNITS: readonly string[] = ["C", "V"];
 
 function isRecord(x: unknown): x is Record<string, unknown> {
   return typeof x === "object" && x !== null && !Array.isArray(x);
@@ -39,7 +44,11 @@ export function parseRun(text: string): KeptRun | null {
   } catch {
     return null;
   }
-  if (!isRecord(data) || data["version"] !== 1 || data["storedUnit"] !== "C") {
+  if (!isRecord(data) || data["version"] !== 1) {
+    return null;
+  }
+  const storedUnit = data["storedUnit"];
+  if (typeof storedUnit !== "string" || !STORED_UNITS.includes(storedUnit)) {
     return null;
   }
   const { practice, startedAt, settings, end, readings } = data;
@@ -69,7 +78,7 @@ export function parseRun(text: string): KeptRun | null {
   return {
     version: 1,
     practice,
-    storedUnit: "C",
+    storedUnit: storedUnit as StoredUnit,
     startedAt,
     settings: { everySeconds, forSeconds },
     end: end as End,

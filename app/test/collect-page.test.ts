@@ -70,7 +70,7 @@ test("no LabPro value from the facts is typed in the page or its code", () => {
 
 test("the page says what it must say", () => {
   assert.match(html, /<html lang="en">/);
-  assert.match(html, /<button type="button" class="btn big" id="btn-connect" disabled>Connect the LabPro<\/button>/);
+  assert.match(html, /<button type="button" class="btn big" id="btn-connect">Connect the LabPro<\/button>/);
   assert.match(html, /id="btn-practice">Practise with made-up readings</);
   assert.match(html, /not affiliated with, or endorsed by, Vernier or Texas Instruments/);
   assert.match(html, /role="status" aria-live="polite"/);

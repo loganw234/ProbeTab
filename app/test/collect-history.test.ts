@@ -162,3 +162,26 @@ test("the size of the longest run: 30 minutes at one reading a second", () => {
   console.log(`# 1801 readings, JSON of ${bytes} characters`);
   assert.ok(bytes < 200_000, `${bytes}`);
 });
+
+// -- the unit a kept run is in -----------------------------------------------------------------------------
+
+test("parseRun takes a run in C and a run in V, and refuses any other unit", () => {
+  const run = (storedUnit: unknown) => JSON.stringify({ ...sampleRun(2), storedUnit });
+  assert.equal(parseRun(run("C"))?.storedUnit, "C");
+  assert.equal(parseRun(run("V"))?.storedUnit, "V");
+  for (const other of ["F", "K", "v", "c", "", "VV", null, 1, undefined, ["V"]]) {
+    assert.equal(parseRun(run(other)), null, JSON.stringify(other));
+  }
+  const without = { ...sampleRun(2) } as Partial<KeptRun>;
+  delete without.storedUnit;
+  assert.equal(parseRun(JSON.stringify(without)), null, "a run that does not say its unit is never taken");
+});
+
+test("a run in volts is saved and read back exactly, from the same key", () => {
+  const storage = new MemoryStorage();
+  const history = new History(() => storage);
+  const run: KeptRun = { ...sampleRun(3), practice: false, storedUnit: "V" };
+  assert.equal(history.saveRun(run), true);
+  assert.deepEqual([...storage.map.keys()], [RUN_KEY]);
+  assert.deepEqual(history.loadRun(), run);
+});

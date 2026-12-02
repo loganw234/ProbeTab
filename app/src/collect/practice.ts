@@ -6,7 +6,7 @@
 //
 // A reading's time is k times the interval, not the clock's: the clock only paces the readings.
 
-import type { Reading, ReadingSource, Settings } from "./types.ts";
+import type { Reading, ReadingSource, Settings, StoredUnit } from "./types.ts";
 
 /** The made-up temperature at t seconds, in degrees Celsius, unrounded. */
 export function practiceCelsius(t: number): number {
@@ -32,6 +32,7 @@ export function readingCount(settings: Settings): number {
 
 export class PracticeSource implements ReadingSource {
   readonly practice = true;
+  readonly unit: StoredUnit = "C";
   private readonly timers: Timers;
   private handle: unknown = null;
   private generation = 0;
@@ -40,7 +41,7 @@ export class PracticeSource implements ReadingSource {
     this.timers = timers;
   }
 
-  start(settings: Settings, onReading: (reading: Reading) => void, onEnd: () => void): void {
+  start(settings: Settings, onReading: (reading: Reading) => void, onEnd: (problem: string | null) => void): void {
     this.stop();
     const mine = ++this.generation;
     const total = readingCount(settings);
@@ -54,7 +55,7 @@ export class PracticeSource implements ReadingSource {
       k += 1;
       if (k >= total) {
         this.handle = null;
-        onEnd();
+        onEnd(null);
         return;
       }
       this.handle = this.timers.setTimeout(tick, settings.everySeconds * 1000);

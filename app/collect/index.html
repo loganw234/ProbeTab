@@ -4,15 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ProbeTab: collect data</title>
-<meta name="description" content="Collect a temperature run in this browser tab, with made-up practice readings for now, and save it as a spreadsheet.">
+<meta name="description" content="Collect a run in this browser tab and save it as a spreadsheet: voltage readings from a LabPro with its voltage probe, or made-up practice readings.">
 <!--
-  The classroom screen, first piece: practice readings only. No LabPro is connected by this page.
+  The classroom screen: voltage readings from a LabPro, in Chrome or Edge, with its voltage probe, or made-up practice readings, in degrees. The words that name what is measured (the
+  big reading's label, its section's name, the table's header) follow the run on show, and are set
+  by the script. The LabPro's readings are not checked against anything here: the page does not know
+  one.
   Its code is app/src/collect/, built into app/web/collect/ (app/README.md says how).
   This page loads nothing from another site: no fonts, scripts, styles or images. Its one script
   is its own built module, by a relative path. app/test/collect-page.test.ts holds that.
   The look is the mockup's (app/mockup/index.html), with the owner's six answers applied.
   No LabPro value is typed here: the power details are read from the generated facts by the script.
   The words and the marks that say practice readings are made up are in app/src/collect/words.ts.
+  A practice run's readings are made up, and say so in several places. A LabPro run's are not marked.
 -->
 <style>
   :root {
@@ -116,7 +120,7 @@
   <div class="wrap">
     <h1>ProbeTab</h1>
     <p>Collect data from a sensor in this browser tab.</p>
-    <div class="corner"><label><input type="checkbox" id="unit-f">Show °F</label></div>
+    <div class="corner" id="unit-box"><label><input type="checkbox" id="unit-f">Show °F</label></div>
   </div>
 </header>
 
@@ -131,9 +135,10 @@
       <p class="small" id="power-block" hidden><span id="power-lead"></span> <span id="power-detail"></span></p>
       <p class="small" id="connect-note" hidden></p>
       <p class="note" id="storage-line" role="status" hidden></p>
+      <p class="note" id="problem" role="alert" hidden><span id="problem-plain"></span><br><small id="problem-reason"></small></p>
     </div>
     <div class="doit">
-      <button type="button" class="btn big" id="btn-connect" disabled>Connect the LabPro</button>
+      <button type="button" class="btn big" id="btn-connect">Connect the LabPro</button>
       <button type="button" class="btn primary big" id="btn-practice">Practise with made-up readings</button>
       <div id="settings" hidden>
         <div class="field">
@@ -161,11 +166,11 @@
 
   <div class="cols">
     <div>
-      <section class="card" aria-label="The temperature now">
+      <section class="card" id="now-section" aria-label="The reading now">
         <div class="reading">
           <p class="big"><span id="big" role="img" aria-label="no reading yet">– –</span><small id="big-unit"></small></p>
           <div>
-            <p class="sub">Temperature <span class="pill" id="pill" hidden></span></p>
+            <p class="sub"><span id="quantity">Reading</span> <span class="pill" id="pill" hidden></span></p>
             <p class="sub" id="sub">No reading yet.</p>
           </div>
         </div>
@@ -182,7 +187,7 @@
       <div class="scroll" role="region" aria-label="Table of readings, scrolls" tabindex="0">
         <table>
           <caption id="table-caption"></caption>
-          <thead><tr><th scope="col">Time (seconds)</th><th scope="col" id="th-temp">Temperature (°C)</th></tr></thead>
+          <thead><tr><th scope="col">Time (seconds)</th><th scope="col" id="th-temp">Reading</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
       </div>

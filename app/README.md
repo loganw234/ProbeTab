@@ -58,6 +58,21 @@ page runs a build of them, which tsc makes (see [The bench page](#the-bench-page
     run goes on. `BenchSession.noErrors` throws, so it is never called there.
   - The run starts at Command 3. The guard before it is in `session.ts`, and the
     module imports nothing from `bench/`.
+  - **Two optional additions,** for the classroom screen. Nothing the module
+    sends, reads, bounds or refuses changes when they are not given:
+    - `Context.onSample` is called with each real-time sample that is kept,
+      after it is kept. It only observes. A throw from it ends the run as a
+      refusal, through the exit path. The caller ends a run by its own signal.
+    - `checkRun`'s optional ceiling, and `Context.maxSeconds`, which `collect()`
+      passes to it: a longest run of the caller's own, in place of
+      `MAX_RUN_SECONDS`. The refusal's words name the ceiling used. The bench
+      page and script give none, and keep 600 s.
+  - `prepareCh1`, the guard and the reset and Command 1, is exported from
+    `session.ts` for the classroom screen. What it sends and refuses is
+    unchanged.
+- [src/protocol/names.ts](src/protocol/names.ts): a sensor's long name read out
+  of Command 116's reply, which is one string in double quotes and not a braced
+  list. It refuses a reply that is anything else, naming the fact it rests on.
 - [src/protocol/facts.ts](src/protocol/facts.ts) reads the facts from
   [src/generated/labpro-facts.ts](src/generated/labpro-facts.ts).
   - `tools/generate.py` makes that file from `protocol/labpro-facts.toml`.
@@ -109,12 +124,30 @@ page runs a build of them, which tsc makes (see [The bench page](#the-bench-page
   those it misses), that its table is that formula, and that it says it is a
   mockup. It has not been tried with a screen reader or on a
   Chromebook.
-- [collect/index.html](collect/index.html) is the classroom screen, first
-  piece: the mockup's look made to work, with **practice readings only**. Every
-  reading on it is made up, and it says so in several places, in its file and
-  in a kept run it restores. No LabPro is connected by it, and nothing in it is
-  evidence about one. Its code is in [src/collect/](src/collect/), and it loads
-  its built modules from `web/collect/`:
+- [collect/index.html](collect/index.html) is the classroom screen: the
+  mockup's look made to work, with two sources.
+  - **Practice readings,** in degrees. Every reading is made up, and the screen
+    says so in several places, in its file and in a kept run it restores.
+  - **A LabPro's,** in volts, from the voltage probe on CH1, in Chrome or Edge
+    over WebUSB. Connect asks the browser for the LabPro, runs the bench page's
+    guard, and reads the probe's long name with Command 116. Only the name in
+    the fact `sensor_name.voltage_10v` is read as volts. Start runs the
+    LabPro's own real-time collection at the interval chosen, and each reading
+    is timed by the LabPro's own count (the running sum of each sample's k,
+    times the interval), never by when it arrived. That the probe's readings
+    are volts is INFERRED from its name and page 76, until the owner's bench
+    run measures it. Its code has run only on Node, against a scripted device.
+  - Its code is in [src/collect/](src/collect/), and it loads its built
+    modules from `web/collect/`:
+  - [labpro.ts](src/collect/labpro.ts) is the LabPro source: Connect, and a run
+    from Start to its exit path. One run goes on the transport at a time, and a
+    generation count shuts an earlier run's readings out. A run ends in its own
+    end (the reading at the chosen length), the person's Stop, a refusal or its
+    time bound, and every one takes the collection's exit path. Trouble in that
+    path, which may leave the unit collecting, always reaches the person, in
+    words with the owner's recovery. Its ceiling is worked out from the
+    screen's own choices (the longest length, the longest interval and 2 s of
+    margin), and passed to the run's checks.
   - [practice.ts](src/collect/practice.ts) is the practice source, from the
     mockup's formula;
   - [collector.ts](src/collect/collector.ts) is the run's four states and what
@@ -131,8 +164,12 @@ page runs a build of them, which tsc makes (see [The bench page](#the-bench-page
   - **History** is the last run only, saved after every reading under
     `probetab.collect.lastRun.v1`. A run comes back marked "stopped when the
     page closed" if the tab closed mid-run. Start, Collect another run and
-    Clear each ask before discarding it, every time. Readings are kept in
-    Celsius as the source gave them, whatever the °F toggle says. Storage that
+    Clear each ask before discarding it, every time, except that a run with no
+    reading at all is not kept, and holds nothing to ask about. Readings are
+    kept in the unit of the source that gave them, `storedUnit` C or V, as the
+    source gave them: never converted, and never shown in the wrong unit. The
+    °F toggle applies to a C run only, and its box is hidden while the reading
+    is in volts. Volts are shown, and written to the file, to 0.01 V. Storage that
     is missing or full is told to the person in a line; the page works without
     it. Two tabs open at once share the one run and can overwrite each other's
     (a stated limit). Thirty minutes at one reading a second is about 59,000
@@ -143,8 +180,11 @@ page runs a build of them, which tsc makes (see [The bench page](#the-bench-page
     `serve.py` each keep their own last run, and a move of the site to another
     domain starts without one.
   - Its tests are `test/collect-*.test.ts`, with
-    [collect-fakes.ts](test/collect-fakes.ts) (a storage, a failing storage and
-    a clock driven by hand). `collect-page.test.ts` imports the mockup test's
+    [collect-fakes.ts](test/collect-fakes.ts) (a storage, a failing storage, a
+    clock driven by hand, and a source driven by hand).
+    [collect-labpro.test.ts](test/collect-labpro.test.ts) runs the LabPro
+    source against a scripted LabPro on `MemoryTransport`'s device end, and
+    holds the two additions to `collection.ts` and the name reader. `collect-page.test.ts` imports the mockup test's
     finder of references to other sites, so the mockup's tests run in its
     process too.
 
@@ -153,7 +193,7 @@ page runs a build of them, which tsc makes (see [The bench page](#the-bench-page
 The tests need only Node with type stripping, which Node 22.19 has by default.
 From the repository's root:
 
-    node --test app/test/memory.test.ts app/test/status.test.ts app/test/webusb.test.ts app/test/bench.test.ts app/test/collection.test.ts app/test/rehearsal.test.ts app/test/collect-data.test.ts app/test/collect-history.test.ts app/test/collect-run.test.ts app/test/collect-view.test.ts app/test/collect-page.test.ts
+    node --test app/test/memory.test.ts app/test/status.test.ts app/test/webusb.test.ts app/test/bench.test.ts app/test/collection.test.ts app/test/rehearsal.test.ts app/test/collect-data.test.ts app/test/collect-history.test.ts app/test/collect-labpro.test.ts app/test/collect-run.test.ts app/test/collect-view.test.ts app/test/collect-page.test.ts
 
 The gate's `app` check runs each `app/test/*.test.ts` alone, in a node process
 of its own, and requires node's summary from each. A file that holds no tests,
@@ -255,7 +295,7 @@ this folder is:
 
 - `index.html`, the landing page;
 - `bench/`, the bench page and its rehearsal;
-- `collect/`, the classroom screen, with practice readings only;
+- `collect/`, the classroom screen, with practice readings and the LabPro's voltage;
 - `web/`, the JavaScript tsc builds for `bench/` and `collect/`;
 - `mockup/`, the mockup of the classroom app's page, whose buttons do nothing.
 
@@ -294,6 +334,30 @@ here. Those settings, and the domain's DNS records, are the owner's.
   macOS, Chrome 157 reached it on 2026-11-27 with no driver installed, by the
   owner's account.
 - **A school-managed Chromebook may block WebUSB.**
+- **The classroom screen's LabPro source has run on Node only,** against a
+  scripted device that is the lead's model. `page.ts`, its WebUSB, its
+  chooser, its disconnect event and its prompt have run in no browser.
+  - That the probe's readings are volts is INFERRED from its name and page 76,
+    until the owner's bench run.
+  - Real time at an interval above 1 s, and a run longer than about 10 s, have
+    no recording: the screen's intervals of 5 to 60 s and its runs of minutes
+    are untried on a LabPro.
+  - A unit still streaming from a closed page answering Command 7 with a sample
+    is INFERRED from the code: no recording shows it.
+  - **A closed tab, or a computer that sleeps mid-run, leaves the unit
+    collecting.** The screen asks before a tab with a run goes, but cannot stop
+    one that is killed. The next Connect is refused, by the guard or by a
+    Command 7 that a sample answered, with the owner's recovery in words: hold
+    Start/Stop for 5 seconds (page 79, untried), or power-cycle.
+  - Stop takes effect within one read's timeout, 2 s, and the exit path then
+    takes a few seconds more. A write has no timeout, so an abort write that
+    hangs cannot be recovered. A hidden tab's timers are slowed.
+  - A probe swapped mid-run is not seen: the name is read at Connect and again
+    before each Command 3.
+  - An older copy of the screen still open in a tab keeps the same storage key,
+    reads a kept V run as no run, and can then replace it without the question.
+  - On Windows, a browser may need the WinUSB driver bound to the LabPro, as
+    the next limit says.
 - **The page's copies of the bench script's choices** are held to the script's
   by a bench test, `tools/bench/test_browser.py`:
   - the timeouts;

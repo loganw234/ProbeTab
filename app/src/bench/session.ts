@@ -232,7 +232,7 @@ export interface Ch1 {
  * run of the page's own, so nothing here is ever aborted. When signal aborts, it ends between its steps
  * and says false; true when it ran to its end.
  */
-async function prepareCh1(session: BenchSession, first: readonly string[],
+export async function prepareCh1(session: BenchSession, first: readonly string[],
   options: { readonly discard?: boolean; readonly signal?: AbortSignal }): Promise<boolean> {
   const { signal } = options;
   const stopped = (): boolean => signal?.aborted === true;

@@ -97,7 +97,7 @@ test("before connecting: the power sentence, then 'It takes:' and the facts' tex
   assert.equal(POWER_LEAD, "It takes:");
   assert.equal(v.powerDetail, text("power.supply"), "the fact's text, as the facts give it");
   assert.equal(v.connectNote, CONNECT_NOTE);
-  assert.match(CONNECT_NOTE, /comes after its first test on the bench/);
+  assert.match(CONNECT_NOTE, /Chrome or Edge, with the voltage probe for now\. Or you can practise with made-up readings/);
   assert.equal(v.show.connect, true);
   assert.equal(v.show.practice, true);
   assert.equal(v.practiceBanner, null, "no readings, no banner");
@@ -254,4 +254,99 @@ test("the graph in °F is drawn from the stored Celsius once: its axis is the co
   assert.ok(Math.min(...c) <= 45.5 && Math.max(...c) >= 75, `${c}`);
   assert.ok(Math.min(...f) <= 113.9 && Math.max(...f) >= 167 && Math.max(...f) < 190, `${f}`);
   assert.match(graphSvg(readings(25), { unit: "F", forSeconds: 120, practice: true }), /Temperature \(°F\)/);
+});
+
+// -- the screen in volts -------------------------------------------------------------------------------------
+
+function voltRun(over: Partial<KeptRun> = {}): KeptRun {
+  return {
+    version: 1,
+    practice: false,
+    storedUnit: "V",
+    startedAt: new Date(2026, 11, 2, 10, 0).toISOString(),
+    settings: { everySeconds: 5, forSeconds: 120 },
+    end: "done",
+    readings: [{ t: 0, v: 2.9714 }, { t: 5, v: 2.976 }, { t: 10, v: -0.0291 }],
+    ...over,
+  };
+}
+
+test("the view in volts: Voltage (V), 0.01 V, and no °F box, whatever the °F choice says", () => {
+  for (const unit of ["C", "F"] as const) {
+    const v = viewOf(situation({ run: voltRun(), unit, connectedPractice: false, channel: "CH1" }), POWER);
+    assert.deepEqual(v.rows.map((r) => r.value), ["-0.03", "2.98", "2.97"], `unit ${unit}: never converted`);
+    assert.equal(v.big, "-0.03");
+    assert.equal(v.bigUnit, " V");
+    assert.equal(v.tempHeader, "Voltage (V)");
+    assert.equal(v.quantity, "Voltage");
+    assert.equal(v.sectionLabel, "The voltage now");
+    assert.equal(v.showUnitChoice, false);
+    assert.match(v.graphCaption, /It started at 2\.97 V and ended at -0\.03 V\./);
+    assert.match(v.graph, /Voltage \(V\)/);
+    assert.match(v.graph, /Graph of voltage against time\./);
+    assert.ok(!/°/.test(v.graph + v.graphCaption + v.bigUnit + v.tempHeader), "no degree sign anywhere");
+  }
+  const c = viewOf(situation(), POWER);
+  assert.equal(c.showUnitChoice, true);
+  assert.equal(c.quantity, "Temperature");
+  assert.equal(c.sectionLabel, "The temperature now");
+});
+
+test("a restored volts run is shown in volts, never in degrees, with no connection", () => {
+  const v = viewOf(situation({ run: voltRun(), restored: true, connected: false, connectedPractice: false }), POWER);
+  assert.equal(v.bigUnit, " V");
+  assert.equal(v.tempHeader, "Voltage (V)");
+  assert.equal(v.practiceBanner, null);
+  assert.equal(v.pill, null);
+  assert.deepEqual(v.chips, [{ text: "LabPro: not connected", ok: false }]);
+});
+
+test("a LabPro run's messages and chips: connected, the probe's channel, keep the tab open, where Stop is", () => {
+  const ready = viewOf(situation({ phase: "ready", run: null, connectedPractice: false, channel: "CH1", connectedUnit: "V" }), POWER);
+  assert.deepEqual(ready.chips, [{ text: "LabPro: connected", ok: true }, { text: "Voltage probe on CH1", ok: true }]);
+  assert.equal(ready.message, "Ready. Press Start to read the voltage on CH1.");
+  assert.equal(ready.quantity, "Voltage");
+  assert.equal(ready.showUnitChoice, false, "the box is hidden before the first reading, too");
+  const going = viewOf(situation({ phase: "collecting", run: voltRun({ end: "open" }), connectedPractice: false, channel: "CH1" }), POWER);
+  assert.match(going.message, /Keep this tab open and in view/);
+  assert.match(going.message, /red Stop button/);
+  assert.equal(going.practiceBanner, null);
+});
+
+test("while connecting the screen says so, and Connect waits", () => {
+  const v = viewOf(situation({ phase: "before", run: null, connected: false, connectedPractice: false, connecting: true }), POWER);
+  assert.deepEqual(v.chips, [{ text: "LabPro: connecting", ok: false }]);
+  assert.match(v.message, /Connecting to the LabPro/);
+  assert.equal(v.connectDisabled, true);
+  assert.equal(viewOf(situation({ phase: "before", run: null, connected: false }), POWER).connectDisabled, false);
+});
+
+test("a problem is plain words, then the reason on a line of its own, and a name from the LabPro stays text", () => {
+  const name = "<b>x</b>";
+  const v = viewOf(situation({ problem: `Plain words.\nthe probe gave ${name}` }), POWER);
+  assert.deepEqual(v.problem, { plain: "Plain words.", reason: `the probe gave ${name}` });
+  assert.equal(viewOf(situation({ problem: "Only plain words." }), POWER).problem?.reason, null);
+  assert.equal(viewOf(situation(), POWER).problem, null);
+  assert.ok(!v.graph.includes(name) && !v.graphCaption.includes(name), "never in the picture's markup");
+});
+
+test("the graph in volts: its frame, its ticks to 0.01 V, and a small change is not flattened", () => {
+  const empty = graphSvg([], { unit: "C", forSeconds: 120, practice: false, stored: "V" });
+  const labels = (svg: string) => [...svg.matchAll(/text-anchor="end">(-?[\d.]+)</g)].map((m) => m[1]);
+  assert.deepEqual(labels(empty), ["0", "1", "2", "3", "4"], "a picture's empty frame, not a fact");
+  assert.match(empty, /The graph fills in when you press Start\./);
+  const steady: Reading[] = [{ t: 0, v: 2.967 }, { t: 1, v: 2.977 }, { t: 2, v: 2.971 }];
+  const ticks = labels(graphSvg(steady, { unit: "F", forSeconds: 60, practice: false, stored: "V" })).map(Number);
+  assert.ok(Math.min(...ticks) <= 2.967 && Math.max(...ticks) >= 2.977, `${ticks}`);
+  assert.ok(Math.max(...ticks) - Math.min(...ticks) < 1, `a span under a volt, not degrees' least 1: ${ticks}`);
+  assert.deepEqual(niceTicks(2.9, 3.1, 0.2).map((t) => Math.round(t * 100) / 100), [2.9, 3, 3.1]);
+  assert.equal(describeReadings(steady, "F", false, "V"),
+    "Graph of voltage against time. First reading 2.97 V at 0 seconds. Latest 2.97 V at 2 seconds. Lowest 2.97 V at 0 seconds. Highest 2.98 V at 1 seconds.");
+});
+
+test("the practice marks stay exactly as they were", () => {
+  const v = viewOf(situation(), POWER);
+  assert.equal(v.practiceBanner, "PRACTICE. Every reading on this page is made up. None was measured.");
+  assert.equal(v.pill, "made up");
+  assert.deepEqual(v.chips, [{ text: "No LabPro: practice with made-up readings", ok: false }]);
 });

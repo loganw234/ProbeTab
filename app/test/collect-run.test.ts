@@ -293,3 +293,239 @@ test("listeners hear every change", () => {
   s.timers.drain();
   assert.ok(heard >= 27, `${heard}`);
 });
+
+// -- the LabPro source's part: connecting, a run in volts, trouble, unplugging, empty runs ------------------------
+
+import { ScreenProblem, splitProblem } from "../src/collect/words.ts";
+import { FakeSource } from "./collect-fakes.ts";
+import type { KeptRun } from "../src/collect/types.ts";
+
+/** A promise the test settles by hand. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+function labSetup(storage: StorageLike = new MemoryStorage(), answers: boolean[] = []) {
+  const asked: string[] = [];
+  const connects: ReturnType<typeof deferred<FakeSource>>[] = [];
+  const history = new History(() => storage);
+  const make = () =>
+    new Collector({
+      history,
+      confirm: (q) => {
+        asked.push(q);
+        return answers.shift() ?? false;
+      },
+      makePractice: () => new PracticeSource(new ManualTimers()),
+      connectLabPro: () => {
+        const one = deferred<FakeSource>();
+        connects.push(one);
+        return one.promise;
+      },
+      now: () => new Date(2026, 11, 2, 10, 0),
+    });
+  return { storage, asked, connects, history, make };
+}
+
+async function ready(s = labSetup()) {
+  const c = s.make();
+  const done = c.connectLabPro();
+  const source = new FakeSource();
+  s.connects[0]?.resolve(source);
+  assert.equal(await done, true);
+  return { c, s, source };
+}
+
+test("connectLabPro: connecting shows while it runs, a second call does nothing, and success makes the source the screen's", async () => {
+  const s = labSetup();
+  const c = s.make();
+  const done = c.connectLabPro();
+  assert.equal(c.connecting, true);
+  assert.equal(c.phase, "before");
+  assert.equal(await c.connectLabPro(), false, "a second call while connecting");
+  assert.equal(c.connectPractice(), false, "and so is the practice button");
+  assert.equal(s.connects.length, 1, "one connect only: one chooser, one transport");
+  const source = new FakeSource();
+  s.connects[0]?.resolve(source);
+  assert.equal(await done, true);
+  assert.equal(c.connecting, false);
+  assert.equal(c.phase, "ready");
+  assert.equal(c.source, source);
+  assert.equal(await c.connectLabPro(), false, "not from ready");
+  assert.equal(s.connects.length, 1);
+});
+
+test("connectLabPro: a failure stays before with its words, and a later Connect can try again", async () => {
+  const s = labSetup();
+  const c = s.make();
+  const done = c.connectLabPro();
+  s.connects[0]?.reject(new ScreenProblem("Nothing was chosen.", "the list closed"));
+  assert.equal(await done, false);
+  assert.equal(c.phase, "before");
+  assert.equal(c.connecting, false);
+  assert.deepEqual(splitProblem(c.problem ?? ""), { plain: "Nothing was chosen.", reason: "the list closed" });
+  const again = c.connectLabPro();
+  assert.equal(c.problem, null, "the words go when the next Connect begins");
+  s.connects[1]?.reject(new Error("boom"));
+  assert.equal(await again, false);
+  assert.match(splitProblem(c.problem ?? "").plain, /LabPro is not connected/);
+  assert.match(splitProblem(c.problem ?? "").reason ?? "", /boom/);
+});
+
+test("connectLabPro does nothing without a way to connect", async () => {
+  const c = setup().make();
+  assert.equal(await c.connectLabPro(), false);
+  assert.equal(c.phase, "before");
+  assert.equal(c.connecting, false);
+});
+
+test("a run in volts is kept in volts, and comes back in volts", async () => {
+  const { c, s, source } = await ready();
+  assert.equal(c.start(SETTINGS), true);
+  assert.equal(c.run?.storedUnit, "V");
+  assert.equal(c.run?.practice, false);
+  source.emit(0, 2.97);
+  source.emit(5, 3.01);
+  source.end(null);
+  assert.equal(c.phase, "finished");
+  assert.equal(c.run?.end, "done");
+  assert.equal(s.history.loadRun()?.storedUnit, "V");
+  const reopened = s.make();
+  assert.equal(reopened.restored, true);
+  assert.equal(reopened.run?.storedUnit, "V");
+  assert.deepEqual(reopened.run?.readings, [{ t: 0, v: 2.97 }, { t: 5, v: 3.01 }]);
+});
+
+test("a source's end with words, during a run, ends it as stopped, keeps the readings, and shows the words", async () => {
+  const { c, s, source } = await ready();
+  c.start(SETTINGS);
+  source.emit(0, 1);
+  source.end("Plain words.\nThe reason.");
+  assert.equal(c.phase, "finished");
+  assert.equal(c.run?.end, "stopped");
+  assert.equal(c.run?.readings.length, 1);
+  assert.equal(c.problem, "Plain words.\nThe reason.");
+  assert.equal(s.history.loadRun()?.end, "stopped");
+});
+
+test("an end with words that comes after the run is finished is a notice, in any state, and changes nothing kept", async () => {
+  const { c, s, source } = await ready();
+  c.start(SETTINGS);
+  source.emit(0, 1);
+  assert.equal(c.stop(), true);
+  const kept = s.storage.getItem(RUN_KEY);
+  assert.equal(c.problem, null);
+  source.end("The LabPro may still be collecting.\nthe unit was not idle");
+  assert.match(c.problem ?? "", /may still be collecting/);
+  assert.equal(c.phase, "finished");
+  assert.equal(s.storage.getItem(RUN_KEY), kept, "the kept run is untouched");
+  // And in the state ready, after a yes to Collect another run.
+  const answers = await ready(labSetup(new MemoryStorage(), [true]));
+  answers.c.start(SETTINGS);
+  answers.source.emit(0, 1);
+  answers.c.stop();
+  answers.c.another();
+  assert.equal(answers.c.phase, "ready");
+  answers.source.end("Late trouble.\nreason");
+  assert.equal(answers.c.problem, "Late trouble.\nreason", "shown in ready too");
+  answers.c.start(SETTINGS);
+  assert.equal(answers.c.problem, null, "until the next Start");
+});
+
+test("a late end of an earlier run does not end the run that is being collected", async () => {
+  const { c, source } = await ready(labSetup(new MemoryStorage(), [true]));
+  c.start(SETTINGS);
+  source.emit(0, 1);
+  const first = source.onEnd;
+  const firstReading = source.onReading;
+  c.stop();
+  c.another();
+  c.start(SETTINGS);
+  assert.equal(c.phase, "collecting");
+  first?.("Old trouble.\nreason");
+  assert.equal(c.phase, "collecting", "the new run goes on");
+  assert.equal(c.run?.end, "open");
+  assert.equal(c.problem, "Old trouble.\nreason", "its words are shown as a notice");
+  firstReading?.({ t: 99, v: 9 });
+  assert.equal(c.run?.readings.length, 0, "and an old callback's reading is not the new run's");
+});
+
+test("disconnected(): before does nothing, ready goes back to before, a run ends as stopped with the words, finished stays", async () => {
+  const none = labSetup().make();
+  none.disconnected();
+  assert.equal(none.phase, "before");
+  assert.equal(none.problem, null);
+
+  const a = await ready();
+  a.c.disconnected();
+  assert.equal(a.c.phase, "before");
+  assert.equal(a.c.source, null);
+  assert.match(a.c.problem ?? "", /unplugged/);
+
+  const b = await ready();
+  b.c.start(SETTINGS);
+  b.source.emit(0, 1);
+  b.c.disconnected();
+  assert.equal(b.c.phase, "finished");
+  assert.equal(b.c.run?.end, "stopped");
+  assert.equal(b.c.run?.readings.length, 1);
+  assert.equal(b.source.stopped, 1, "the source was told to stop");
+  assert.equal(b.c.source, null);
+  assert.match(b.c.problem ?? "", /unplugged/);
+
+  const d = await ready(labSetup(new MemoryStorage(), [true]));
+  d.c.start(SETTINGS);
+  d.source.emit(0, 1);
+  d.source.end(null);
+  d.c.disconnected();
+  assert.equal(d.c.phase, "finished", "a finished run stays");
+  assert.equal(d.c.run?.readings.length, 1);
+  assert.equal(d.c.another(), true);
+  assert.equal(d.c.phase, "before", "Collect another run then leads to before");
+
+  const practice = setup().make();
+  practice.connectPractice();
+  practice.disconnected();
+  assert.equal(practice.phase, "ready", "a practice source is not a LabPro's");
+});
+
+test("a run with no reading at all is not kept: its storage is cleared and the screen goes back to ready", async () => {
+  const { c, s, source } = await ready();
+  c.start(SETTINGS);
+  assert.notEqual(s.storage.getItem(RUN_KEY), null, "saved at Start, as always");
+  source.end("It did not start.\nreason");
+  assert.equal(c.phase, "ready");
+  assert.equal(c.run, null);
+  assert.equal(s.storage.getItem(RUN_KEY), null);
+  assert.match(c.problem ?? "", /did not start/);
+  c.start(SETTINGS);
+  c.stop();
+  assert.equal(c.phase, "ready", "a Stop before any reading, too");
+  assert.equal(s.storage.getItem(RUN_KEY), null);
+  assert.deepEqual(s.asked, [], "an empty run held nothing to lose, and Start never asked about it");
+});
+
+test("a run with no reading, found at load, is treated as none, and Start does not ask about it", async () => {
+  const storage = new MemoryStorage();
+  const empty: KeptRun = {
+    version: 1, practice: false, storedUnit: "V", startedAt: "2026-12-02T10:00:00.000Z",
+    settings: { everySeconds: 5, forSeconds: 120 }, end: "open", readings: [],
+  };
+  storage.setItem(RUN_KEY, JSON.stringify(empty));
+  const s = labSetup(storage);
+  const c = s.make();
+  assert.equal(c.phase, "before");
+  assert.equal(c.run, null);
+  assert.equal(c.restored, false);
+  const done = c.connectLabPro();
+  s.connects[0]?.resolve(new FakeSource());
+  await done;
+  assert.equal(c.start(SETTINGS), true);
+  assert.deepEqual(s.asked, []);
+});
