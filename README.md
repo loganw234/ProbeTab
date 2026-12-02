@@ -14,7 +14,7 @@ from it, the first for Phase 1. On 2026-12-01, real-time runs there, from the
 bench script and from the bench page in Chrome, measured how fast its samples
 arrive, and the LabPro named the probe it was given. The sessions' 29
 recordings are in [protocol/traces/](protocol/traces/FORMAT.md).
-38 of the 87 facts about the LabPro are now marked `bench`, each naming the
+39 of the 88 facts about the LabPro are now marked `bench`, each naming the
 recording that shows it. The rest are read from Vernier's manual, and marked
 unverified until a LabPro confirms them. [docs/phase0.md](docs/phase0.md) is Phase 0's runbook; some of
 its steps are still to come.
