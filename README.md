@@ -10,9 +10,10 @@ A LabPro was first connected on 2026-11-25, to a Windows computer, and on
 2026-11-27 to a MacBook. The bench script and the browser bench page talked to
 it on both. On the Mac, the page showed a live reading from it with no driver
 installed, by the owner's account, and three short trial runs collected data
-from it, the first for Phase 1. On 2026-12-01, real-time runs there measured how
-fast its samples arrive, and the LabPro named the probe it was given. The
-sessions' 28 recordings are in [protocol/traces/](protocol/traces/FORMAT.md).
+from it, the first for Phase 1. On 2026-12-01, real-time runs there, from the
+bench script and from the bench page in Chrome, measured how fast its samples
+arrive, and the LabPro named the probe it was given. The sessions' 29
+recordings are in [protocol/traces/](protocol/traces/FORMAT.md).
 38 of the 87 facts about the LabPro are now marked `bench`, each naming the
 recording that shows it. The rest are read from Vernier's manual, and marked
 unverified until a LabPro confirms them. [docs/phase0.md](docs/phase0.md) is Phase 0's runbook; some of

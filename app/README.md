@@ -278,6 +278,10 @@ here. Those settings, and the domain's DNS records, are the owner's.
     ([the recording](../protocol/traces/2026-11-25-browser.trace)), and on
     2026-11-27 in Chrome 157 on macOS
     ([the recording](../protocol/traces/2026-11-27-mac-browser-live.trace)).
+    Its Real-time run step first ran against a LabPro on 2026-12-01, in
+    Chrome 157 on macOS, at 0.01 s and 0.10 s
+    ([the recording](../protocol/traces/2026-12-01-mac-browser-realtime.trace)).
+    Its Stored run step has not run against a LabPro.
 - **The WebUSB declarations in `webusb.ts`, and the client-hint declarations in
   `record.ts`, are this project's own.** TypeScript's DOM library has neither.
   They are written from the lead's knowledge of the APIs, not checked against
@@ -322,7 +326,12 @@ here. Those settings, and the domain's DNS records, are the owner's.
 - **After an abort, a WebUSB read may still be pending.** WebUSB cannot cancel a
   read, so the abort is written while one may be waiting, which WebUSB allows,
   and the drain then reads on. A timeout is not proof that nothing came. This is
-  tested through `MemoryTransport`, not through WebUSB.
+  tested through `MemoryTransport`. Over WebUSB, in the recording of 2026-12-01,
+  each of the two runs wrote the abort, then Command 7 about 2 s later, as the
+  drain's quiet bound sets, then the reset and Command 7 again.
+  - Three samples came after the first run's abort, and none after the
+    second's.
+  - Whether a read was pending when the abort went is not in the recording.
 - **Two of the page's inputs are read late, or loosely:**
   - Discard is read when the guard runs, after Command 7's reply, not when Read
     CH1 is pressed.

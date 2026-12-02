@@ -523,14 +523,36 @@ was framed with the `s` and a carriage return, except in question 1's tests.
      - On 2026-11-27, at two samples a second, ten came 0.499 to 0.503 s apart,
        the first 0.85 s after Command 3
        ([trial-realtime](traces/2026-11-27-trial-realtime.trace)).
+   - **On the same MacBook, in Chrome 157 over WebUSB, through the bench page:
+     much the same.** On 2026-12-01
+     ([mac-browser-realtime](traces/2026-12-01-mac-browser-realtime.trace)):
+     - a real-time run at 0.10 s brought every sample, 92 before the abort;
+     - one at 0.01 s brought 59.4 a second, against pyusb's 59.6. Its times since
+       the one before were 1 or 2 sample times, but once 6;
+     - in both, Command 7's reply ended 0.39 s after Command 3, and the first
+       sample came at 0.85 s, as with pyusb.
+   - **A pause, counted.** In the 0.01 s run, 7.1 s after Command 3, two
+     samples arrived 62 ms apart.
+     - The second was only 1 sample time after the first by the LabPro's own
+       count, so it had waited (INFERRED): for the page to read it, or on the
+       LabPro's side of USB.
+     - The page is the likelier cause: with pyusb, the 1,150 or so samples at
+       0.01 s and 0.002 s never came more than 18.1 ms apart.
+     - The next sample came 1.4 ms later, at 2 sample times. The one after that
+       was at 6, so the LabPro counted five samples it did not send.
+     - So at least one sample was held in the LabPro through the pause, and
+       perhaps another in the host's stack (INFERRED, from their order).
+     - What held it up is not known. The record keeps when each read finished,
+       not when it was asked for.
    - The manual estimates 1,000 a second for real time over USB (page 24, the
      facts file's `realtime.usb_max_rate`). Page 23 speaks of binary data at
      about one sample a millisecond, and no recording has tried binary mode.
    - **Not settled:**
-     - on Windows;
-     - in the browser;
+     - on Windows, by script or browser;
+     - in the browser at 1 s and at 0.002 s;
      - in binary mode;
-     - whether the limit is the LabPro's or the host's.
+     - whether the limit is the LabPro's or the host's;
+     - what held up that sample.
 7. How a reply ends: whether a line feed follows its carriage return.
    - **Yes.** Every reply of the session, 71 of 71, ended with `}`, a carriage
      return and a line feed
