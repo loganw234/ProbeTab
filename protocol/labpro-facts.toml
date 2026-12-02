@@ -327,6 +327,17 @@ status = "bench"
 trace = "2026-12-01-sensor-ch1.trace"
 note = "Page 62: a 12 character string, for an auto-ID sensor, once Command 1 has set the channel up. In this trace s{117,1} drew VOLTAGE(V) and ten spaces in double quotes, then a carriage return and a line feed: 20 characters, not 12. protocol/REFERENCE.md lists it among the disagreements."
 
+# Sensor names, as a sensor gives them to Command 116
+
+[sensor_name.voltage_10v]
+value = "VOLTAGE -10 TO 10(V)"
+source = "trm"
+page = 76
+evidence = "33K TI Voltage sensor -10 to +10 Volts"
+status = "bench"
+trace = "2026-12-01-sensor-ch1.trace"
+note = "The long name the owner's voltage probe on CH1 gave to Command 116 in this trace: these 20 characters between double quotes, then a carriage return and a line feed. The manual does not print this name. Page 76 lists the sensor by its auto-ID resistor, as the evidence gives it, and page 61's example is another sensor's name, VOLTAGE 0 TO 5(V). The classroom screen reads a probe as volts only when it gives this name."
+
 [command.prefix]
 value = "s"
 source = "trm"

@@ -57,6 +57,7 @@ export const LABPRO_FACTS: Readonly<Record<string, LabProFact>> = Object.freeze(
   "command.open": Object.freeze({ value: "{", unit: null, channels: null, source: "trm", page: 29, status: "manual" }),
   "command.close": Object.freeze({ value: "}", unit: null, channels: null, source: "trm", page: 29, status: "manual" }),
   "command.separator": Object.freeze({ value: ",", unit: null, channels: null, source: "trm", page: 29, status: "bench" }),
+  "sensor_name.voltage_10v": Object.freeze({ value: "VOLTAGE -10 TO 10(V)", unit: null, channels: null, source: "trm", page: 76, status: "bench" }),
   "system_setup.abort_sampling": Object.freeze({ value: 2, unit: null, channels: null, source: "trm", page: 44, status: "bench" }),
   "system_setup.sound_off": Object.freeze({ value: 3, unit: null, channels: null, source: "trm", page: 44, status: "manual" }),
   "system_setup.sound_on": Object.freeze({ value: 4, unit: null, channels: null, source: "trm", page: 44, status: "bench" }),
