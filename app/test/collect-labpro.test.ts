@@ -15,9 +15,9 @@
 // own; the screen's defaults are the page's. One test waits for a run's time bound (4 s).
 //
 // Not held: that any of it runs against a LabPro, or in a browser; that the probe's readings are volts
-// (INFERRED from its name until the owner's bench run); real time at an interval above 1 s, which no
-// recording holds; a sample whose value is not a finite number (the number form refuses one before the
-// source sees it).
+// (INFERRED from its name and page 76, and compared with no meter); real time at an interval above
+// 1 s, which no recording holds; a sample whose value is not a finite number (the number form refuses
+// one before the source sees it).
 //
 // Controls (planted by hand in the code, seen to fail, restored to the file's hash) are recorded in the
 // ledger's parcel-collect-labpro.md, not here.

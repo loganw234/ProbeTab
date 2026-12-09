@@ -4,7 +4,8 @@
 // Connect reads the unit's state with nothing else sent, runs the bench page's guard on CH1, and
 // reads the probe's long name with Command 116. Only the name in the fact sensor_name.voltage_10v is
 // read as volts: that the probe's readings are volts is INFERRED from that name and page 76, which
-// says no equation is loaded for this sensor, until the owner's bench run measures it.
+// says no equation is loaded for this sensor. No meter has been compared with them; app/README.md
+// says what the owner's runs of 2026-12-02 showed.
 //
 // Start checks the unit and the name again, since the probe may have been swapped, then runs the
 // collection at the interval the person chose. Each reading is timed by the LabPro's own count, the

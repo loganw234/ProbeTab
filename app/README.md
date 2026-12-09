@@ -135,10 +135,13 @@ page runs a build of them, which tsc makes (see [The bench page](#the-bench-page
     LabPro's own real-time collection at the interval chosen, and each reading
     is timed by the LabPro's own count (the running sum of each sample's k,
     times the interval), never by when it arrived. That the probe's readings
-    are volts is INFERRED from its name and page 76, until the owner's bench
-    run measures it. Its LabPro code has run only on Node, against a scripted
-    device. Its practice path has run in a headless Chrome and Edge, by
-    keyboard, in the gate's `walk` check (below).
+    are volts is INFERRED from its name and page 76: no meter has been
+    compared with them. On 2026-12-02 the screen collected three runs in volts
+    from a LabPro in a browser on a MacBook, by the owner's account and the
+    spreadsheets it saved. On 2026-12-08 the page changed how it writes its
+    live regions and its table. That change has run in a browser only with
+    practice readings: in a headless Chrome and Edge, by keyboard, in the
+    gate's `walk` check (below).
   - Its code is in [src/collect/](src/collect/), and it loads its built
     modules from `web/collect/`:
   - [labpro.ts](src/collect/labpro.ts) is the LabPro source: Connect, and a run
@@ -358,14 +361,20 @@ here. Those settings, and the domain's DNS records, are the owner's.
   macOS, Chrome 157 reached it on 2026-11-27 with no driver installed, by the
   owner's account.
 - **A school-managed Chromebook may block WebUSB.**
-- **The classroom screen's LabPro source has run on Node only,** against a
-  scripted device that is the lead's model. `page.ts`, its WebUSB, its
-  chooser, its disconnect event and its prompt have run in no browser.
-  - That the probe's readings are volts is INFERRED from its name and page 76,
-    until the owner's bench run.
+- **The classroom screen's LabPro source has run in a browser once,** on
+  2026-12-02: three runs in volts from a LabPro on a MacBook, through Connect,
+  Start, Stop and Save, by the owner's account and the spreadsheets it saved.
+  Otherwise it has run on Node, against a scripted device that is the lead's
+  model. Its disconnect event and its prompt have run in no browser, and the
+  page's changes of 2026-12-08 have run with practice readings only.
+  - That the probe's readings are volts is INFERRED from its name and page 76.
+    No meter was compared with them. An RP2040's square wave read 2.99 V and
+    -0.01 V on 2026-12-02, the levels the bench script read from it on
+    2026-12-01.
   - Real time at an interval above 1 s, and a run longer than about 10 s, have
-    no recording: the screen's intervals of 5 to 60 s and its runs of minutes
-    are untried on a LabPro.
+    no recorded trace: the runs of 2026-12-02 took a reading every second for
+    up to a minute, and the screen keeps no trace. The screen's intervals of 5
+    to 60 s and its runs of minutes are untried on a LabPro.
   - A unit still streaming from a closed page answering Command 7 with a sample
     is INFERRED from the code: no recording shows it.
   - **A closed tab, or a computer that sleeps mid-run, leaves the unit
