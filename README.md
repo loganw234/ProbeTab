@@ -5,7 +5,13 @@ sensor interface back into everyday use. It is one web app that collects data
 over the LabPro's own USB port, or through a small ESP32-S3 bridge over USB,
 Wi-Fi or Bluetooth, with nothing to install and no account.
 
-**Status, 2026-12-01: Phase 0, the first contact with a LabPro, is under way.**
+**Status, 2026-12-08: Phase 1, the classroom screen, is under way.**
+[app/collect/](app/collect/index.html) collects a run in a browser tab and
+saves it as a spreadsheet, from made-up practice readings or from a LabPro's
+voltage probe. On 2026-12-02 it collected three runs in volts from a LabPro, in
+Chrome on a MacBook, by the owner's account and the spreadsheets it saved.
+
+**Phase 0, the first contact with a LabPro, is still under way.**
 A LabPro was first connected on 2026-11-25, to a Windows computer, and on
 2026-11-27 to a MacBook. The bench script and the browser bench page talked to
 it on both. On the Mac, the page showed a live reading from it with no driver
