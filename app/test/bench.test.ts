@@ -16,7 +16,8 @@ import {
 import {
   RecordingTransport, describeHost, deviceString, localDate, maskSerial,
 } from "../src/bench/record.ts";
-import { MemoryTransport } from "../src/transport/memory.ts";
+import { MemoryTransport, type DeviceEnd } from "../src/transport/memory.ts";
+import { TransportTimeout } from "../src/transport/transport.ts";
 
 const NAME = "ch1-reading.trace";
 const FIXTURE = FIXTURES[NAME];
@@ -24,6 +25,31 @@ if (FIXTURE === undefined) {
   throw new Error(`the generated fixtures have no ${NAME}`);
 }
 const TIMEOUT_MS = 100;
+/** How often the simulated LabPro looks again for the page's next command while the page is working. */
+const LOOK_MS = 20;
+
+/**
+ * link's device end, for a simulated LabPro that waits for the page's next command for as long as
+ * working() holds, however long the page is held up, and gives up within LOOK_MS once it does not.
+ * A fixed wait ended the replay whenever a busy computer held the page up for longer, and the page's
+ * next command then drew no reply.
+ */
+function patient(link: MemoryTransport, working: () => boolean): DeviceEnd {
+  return {
+    read: async (lookMs: number) => {
+      for (;;) {
+        try {
+          return await link.device.read(lookMs);
+        } catch (error) {
+          if (!(error instanceof TransportTimeout) || !working()) {
+            throw error;
+          }
+        }
+      }
+    },
+    write: (data: Uint8Array) => link.device.write(data),
+  };
+}
 
 /** An OUT and the INs that answer it. */
 type Exchange = readonly FixtureTransfer[];
@@ -109,7 +135,6 @@ async function run(variant: readonly Exchange[], options: { readonly discard?: b
   say?: (line: string) => void): Promise<Outcome> {
   const link = new MemoryTransport();
   await link.open();
-  const fake = new FakeLabPro({ model: "a test's variant", transfers: variant.flat() }, "a test's variant", link.device, 200);
   const recording = new RecordingTransport(link);
   const said: string[] = [];
   const session = new BenchSession(recording, {
@@ -119,6 +144,10 @@ async function run(variant: readonly Exchange[], options: { readonly discard?: b
       say?.(line);
     },
   });
+  // Made last, so that nothing between it and the page's end can leave it looking for good.
+  let working = true;
+  const fake = new FakeLabPro({ model: "a test's variant", transfers: variant.flat() }, "a test's variant",
+    patient(link, () => working), LOOK_MS);
   let ch1: Ch1 | null = null;
   let error: unknown = null;
   try {
@@ -126,6 +155,7 @@ async function run(variant: readonly Exchange[], options: { readonly discard?: b
   } catch (caught) {
     error = caught;
   }
+  working = false;
   await fake.finished;
   return { ch1, error, fake, recording, session, said };
 }
@@ -285,6 +315,40 @@ test("a stopped live reading ends, and keeps what it read", async () => {
   assert.equal(ch1.stopped, true);
   assert.equal(ch1.live.length, 2);
   assert.ok(outcome.said.includes("stopped by the operator; the transfers made so far are kept"));
+});
+
+/** Longer than the 200 ms the simulated LabPro once waited for the page's next command. */
+const HELD_MS = 300;
+
+/**
+ * Holds this thread for HELD_MS, starting 5 ms from now, as a busy computer can hold it: while the
+ * page waits on its brief listen, so that its next timer starts after the hold.
+ */
+function holdUpSoon(): void {
+  setTimeout(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, HELD_MS), 5);
+}
+
+test("a page held up between live readings still has its next Command 9 answered", async () => {
+  let held = false;
+  const outcome = await run([...exchanges(), READING, READING, READING], { live: { every: 0, readings: 3 } },
+    (line) => {
+      if (!held && / s {2}/.test(line)) {
+        held = true;
+        holdUpSoon();
+      }
+    });
+  assert.equal(whole(outcome).live.length, 3);
+});
+
+test("a page held up as it listens after the reset still has its Command 7 answered", async () => {
+  let held = false;
+  const outcome = await run(exchanges(), {}, (line) => {
+    if (!held && /resetting it$/.test(line)) {
+      held = true;
+      holdUpSoon();
+    }
+  });
+  whole(outcome);
 });
 
 test("live options that would not end, or are out of range, are refused before the reset", async () => {
