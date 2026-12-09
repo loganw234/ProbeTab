@@ -11,7 +11,7 @@ import { formatReading, quantityName, shownUnitLabel } from "./units.ts";
 import {
   CLEAR_NOTE, COLLECTING_LABPRO, CONNECTED_CHIP, CONNECTING_CHIP, CONNECTING_MESSAGE, CONNECT_NOTE, DEFAULT_SETTINGS,
   MADE_UP_CAPTION, MADE_UP_PILL, NO_STORAGE_LINE, POWER_LEAD, POWER_SENTENCE, PRACTICE_BANNER, SAVE_FIRST, duration,
-  localStamp, plural, probeChip, readyLabPro, splitProblem,
+  localStamp, plural, probeChip, readyLabPro, sentToSaveLine, splitProblem,
 } from "./words.ts";
 import type { Phase } from "./collector.ts";
 import type { KeptRun, StoredUnit, Unit } from "./types.ts";
@@ -34,6 +34,9 @@ export interface Situation {
   readonly channel?: string;
   /** The unit of the connected source's readings, for when no run is shown. */
   readonly connectedUnit?: StoredUnit;
+  /** The name of the file the page last handed to the browser to save, until the step changes. The
+   * page keeps it and clears it at each change of step: it records a click, never a saved file. */
+  readonly savedAs?: string | null;
 }
 
 export interface Chip {
@@ -89,6 +92,8 @@ export interface View {
   readonly unitF: boolean;
   readonly storageLine: string | null;
   readonly clearNote: string | null;
+  /** The line after Save, which names the file handed to the browser. Empty text when null. */
+  readonly saveLine: string | null;
 }
 
 function sentence(run: KeptRun, restored: boolean): string {
@@ -205,5 +210,6 @@ export function viewOf(s: Situation, powerText: string): View {
     unitF: s.unit === "F",
     storageLine: s.storageOk ? null : NO_STORAGE_LINE,
     clearNote: s.phase === "finished" ? CLEAR_NOTE : null,
+    saveLine: s.savedAs === undefined || s.savedAs === null ? null : sentToSaveLine(s.savedAs),
   };
 }

@@ -18,7 +18,9 @@ the tracked files, plus the untracked files .gitignore does not exclude. The
 staged check says when a staged copy differs from the copy that was read.
 Programs are started by the full path shutil.which finds, never by a bare name;
 the bench check's Python and the types check's tsc are found by their paths, as
-those checks say.
+those checks say, and the walk check's browser is started from its usual path
+(Chrome or Edge in Program Files, or in /Applications), not one shutil.which
+finds.
 
 The checks, by name, each with what it cannot see:
 
@@ -245,6 +247,76 @@ The checks, by name, each with what it cannot see:
              app/test is not type-checked, since that needs Node's own types
              (@types/node), which are not installed; and bench/page.js is
              built but not loaded, since it needs a browser's page.
+  walk       The classroom screen (app/collect/), built and served as the live
+             site lays it out, is driven by keyboard alone in a headless Chrome
+             or Edge, over the DevTools protocol, with practice readings. The
+             driver is tools/walk.mjs, run by node on Node's own WebSocket,
+             with no dependency. The steps:
+               - a fresh load: the headings in Chromium's accessibility tree,
+                 in order with their levels (ProbeTab, What to do next, the
+                 reading's, Graph, Table); Tab all the way round, each control
+                 shown and named in the tree; each live region (the message,
+                 the line about storage, the problem, the line after Save) a
+                 live region in the page and, while shown, live in the tree,
+                 with its words; the look: the buttons, message, graph and
+                 table do not move when the headings that are heard and not
+                 seen, and the empty Save line, are set to display: none;
+               - Practise, the two lists, Start, Stop, Save, the °F box, a
+                 reload that restores the run, Clear answered no and then yes,
+                 and Collect another run answered no and then yes, each by Tab,
+                 Shift+Tab, Enter or Space, with focus where it should be after
+                 each, and what the page shows equal to what view.ts gives for
+                 the run the page keeps;
+               - during a run, after two readings: no live region has been
+                 written, counted by a MutationObserver on each with childList,
+                 characterData, attributes and subtree (an attribute set to its
+                 own value counts), and the table's earlier rows are the same
+                 elements, with one row added at the top for each reading;
+               - Save: the browser is told to refuse downloads and to report
+                 them; the line after Save names the file it reports, and focus
+                 stays on Save; the browser's own questions (Clear, Collect
+                 another run) are answered from their events, and checked
+                 against words.ts;
+               - a browser whose storage refuses: the storage line says what
+                 words.ts gives and is not written again during a run.
+             The walk stops at the first step where focus is not where it
+             should be. Its words come from words.ts and view.ts, imported from
+             the tree under check, except the names of the four headings that
+             are in index.html only. A message that depends on the run is
+             built by view.ts's viewOf from the run the page keeps. Connect is
+             never pressed. It needs node, tsc (app/node_modules, as for types)
+             and Chrome or Edge at its usual path (Windows: Program Files,
+             either of them; macOS: /Applications); without one it is skipped
+             by name. A browser that is found but does not start, or whose
+             DevTools port does not come in 30 s, fails. The browser is
+             started with a profile of its own and its output sent nowhere. It
+             is stopped on every path out: Browser.close, then its own handle
+             (terminate and kill, and taskkill with its children on Windows, its
+             session on macOS), then a read-only listing of the processes
+             whose command line holds this run's own folder name: any left
+             after 5 s fails, naming its PID, and is stopped by that PID. The
+             driver has 120 s, or the Context's walk_timeout, and past it the
+             check fails by name. Output shows the repository and the temporary
+             folder as <repo> and <temp>.
+             Limits:
+               - the walk reads Chromium's accessibility tree, not speech: no
+                 screen reader runs, and what one says is known only from a
+                 listen;
+               - one engine, Chromium, headless; practice readings only; the
+                 problem line's words are never shown, since only a LabPro
+                 makes a problem;
+               - the two lists are set through the page (their value, and a
+                 change event) after Shift+Tab has put focus on each, since a
+                 native list's keys are the browser's own and differ by
+                 system;
+               - the walk on macOS has not been tried;
+               - Edge's launcher process ends at once, with status 0, and
+                 hands over to the browser: the check then follows the
+                 browser by its folder name, not by its handle;
+               - a slow desktop may need the 120 s, and the 30 s for the
+                 browser's port;
+               - what an expectation in the driver asserts is held only by the
+                 --control rows, one for each fix and a few more.
 
 --history scans each commit in RANGE: its author and committer names and
 addresses, its message, and the lines it adds (a merge's, against its first
@@ -264,13 +336,18 @@ the gate is outside it; catching that is the job of a verifier and the owner.
 
 import argparse
 import hashlib
+import importlib.util
 import json
+import os
 import posixpath
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import tomllib
 import unicodedata
 from pathlib import Path
@@ -299,6 +376,25 @@ PROTOCOL_CODE = "app/src/protocol/"
 TSC = "app/node_modules/typescript/bin/tsc"
 TSCONFIG = "app/tsconfig.json"
 TSBUILD = "app/tsconfig.build.json"
+WALK = "tools/walk.mjs"
+SERVE = BENCH + "serve.py"
+PAGE = "app/collect/index.html"
+# A browser for the walk is found at its usual path, never by a name on PATH.
+BROWSERS = {
+    "win32": [
+        "C:/Program Files/Google/Chrome/Application/chrome.exe",
+        "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+        "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+        "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
+    ],
+    "darwin": [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    ],
+}
+POWERSHELL = "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+TASKKILL = "C:/Windows/System32/taskkill.exe"
+PS = "/bin/ps"
 # Built modules the types check loads under node, each by an export it must have: the bench
 # page's own modules that need no browser, and through them everything they import.
 BUILT = (("bench/session.js", "RETRIES"), ("bench/record.js", "RECORD_FORMAT"))
@@ -376,6 +472,8 @@ class Context:
         self.files = []                # the real file set, for controls that build copies
         self.pythons = None            # where the bench check looks for pyusb; a control may narrow it
         self.test_timeout = 300        # seconds a test file, or tsc, may run; a control shortens it
+        self.browsers = None           # where the walk looks for Chrome or Edge; a control may narrow it
+        self.walk_timeout = 120        # seconds the walk's driver may run; a control shortens it
 
 
 def tool(name):
@@ -1291,6 +1389,263 @@ def check_bench(root, files, ctx):
     return report
 
 
+def find_browser(ctx):
+    """The first of the walk's browsers that exists, or None. Its usual paths, not a name on PATH."""
+    found = BROWSERS.get(sys.platform, []) if ctx.browsers is None else ctx.browsers
+    for path in found:
+        if Path(path).is_file():
+            return str(path)
+    return None
+
+
+def listing_of(folder_name):
+    """The PIDs of the processes whose command line holds this run's own folder name, whatever its case:
+    a read-only listing, filtered here, so that nothing of another process is kept or shown. None
+    when the listing could not be made."""
+    if sys.platform == "win32":
+        command = [POWERSHELL, "-NoProfile", "-NonInteractive", "-Command",
+                   "Get-CimInstance Win32_Process | ForEach-Object { '{0}|{1}' -f $_.ProcessId, $_.CommandLine }"]
+    else:
+        command = [PS, "-axo", "pid=,command="]
+    try:
+        run = subprocess.run(command, capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if run.returncode != 0:
+        return None
+    needle = folder_name.lower()
+    pids = []
+    for line in run.stdout.decode("utf-8", errors="replace").splitlines():
+        head, _, rest = line.strip().replace("|", " ", 1).partition(" ")
+        if needle in rest.lower() and head.isdigit():
+            pids.append(int(head))
+    return pids
+
+
+def kill_by_pid(pid):
+    """Stops this process by its PID, and on Windows the processes it started."""
+    if sys.platform == "win32":
+        subprocess.run([TASKKILL, "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=30)
+    else:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def stop_browser(browser, ws, node, root, folder_name):
+    """Stops the browser this check started, by its handle, and says what was left. The DevTools
+    Browser.close first, then up to 5 s for the process to end, then its own handle: terminate and kill,
+    and on Windows taskkill on its PID with its children, on macOS its session. Then a listing of the
+    processes that carry this run's folder, for 5 s, and each one left is stopped by its PID. Returns
+    (the PIDs the listing found left after the stop, the PIDs still running after they were stopped), or
+    None when the listing could not be made."""
+    if ws is not None and node:
+        try:
+            subprocess.run([node, "--disable-warning=ExperimentalWarning", str(root / WALK), "--close", ws],
+                           capture_output=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    try:
+        browser.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+    if browser.poll() is None:
+        if sys.platform == "win32":
+            kill_by_pid(browser.pid)
+        else:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(browser.pid, sig)
+                except OSError:
+                    pass
+                try:
+                    browser.wait(timeout=3)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+        browser.terminate()
+        try:
+            browser.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            browser.kill()
+    end = time.monotonic() + 5
+    left = listing_of(folder_name)
+    while left and time.monotonic() < end:
+        time.sleep(0.5)
+        left = listing_of(folder_name)
+    if left is None:
+        return None
+    if not left:
+        return [], []
+    for pid in left:
+        kill_by_pid(pid)
+    time.sleep(1)
+    after = listing_of(folder_name)
+    return left, (after if after is not None else left)
+
+
+def walk_site(root, tsc, node, site, ctx, report):
+    """Builds the screen into site/web and copies its page to site/collect, as the live site lays them
+    out. False after a failure, said in the report."""
+    out = site / "web"
+    try:
+        run = subprocess.run([node, str(tsc), "-p", str(root / TSBUILD), "--outDir", str(out)], cwd=root,
+                             capture_output=True, timeout=ctx.test_timeout)
+    except subprocess.TimeoutExpired:
+        report.fail(f"the build did not finish within {ctx.test_timeout} s")
+        return False
+    if run.returncode != 0:
+        output = masked((run.stdout + run.stderr).decode("utf-8", errors="replace").replace("\r\n", "\n"),
+                        ((str(root), "<repo>"), (tempfile.gettempdir(), "<temp>")))
+        errors = [line.strip() for line in output.split("\n") if re.search(r"error TS\d+", line)]
+        for error in errors or [collapse(output)[-300:] or f"tsc exited with status {run.returncode}"]:
+            report.fail(f"the build: {error}")
+        return False
+    if not (out / "collect" / "page.js").is_file():
+        report.fail("the build wrote no collect/page.js, so the screen would load nothing")
+        return False
+    (site / "collect").mkdir(parents=True, exist_ok=True)
+    (site / "collect" / "index.html").write_bytes((root / PAGE).read_bytes())
+    return True
+
+
+def check_walk(root, files, ctx):
+    report = Report("walk")
+    for name in (WALK, SERVE, TSBUILD, PAGE):
+        if name not in files:
+            report.fail(f"{name} is missing, so the screen cannot be walked")
+            return report
+    node = tool("node")
+    if not node:
+        report.skip("the classroom screen is not walked: node is not on PATH")
+        return report
+    tsc = ctx.reference_root / TSC
+    if not tsc.is_file():
+        report.skip("the classroom screen is not walked: typescript is not installed in app/node_modules; "
+                    "app/README.md says how to install it")
+        return report
+    exe = find_browser(ctx)
+    if exe is None:
+        report.skip("the classroom screen is not walked: no Chrome or Edge at its usual path")
+        return report
+    mask = ((str(root), "<repo>"), (tempfile.gettempdir(), "<temp>"))
+    began = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="probetab-walk-", ignore_cleanup_errors=True) as tmp:
+        folder = Path(tmp)
+        site = folder / "site"
+        if walk_site(root, tsc, node, site, ctx, report):
+            walk_in_browser(root, node, exe, folder, site, ctx, report, mask, began)
+    return report
+
+
+def walk_in_browser(root, node, exe, folder, site, ctx, report, mask, began):
+    """The server, the browser and the driver, each stopped before this returns, whatever happens."""
+    spec = importlib.util.spec_from_file_location("probetab_walk_serve", root / SERVE)
+    serve = importlib.util.module_from_spec(spec)
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(serve)
+    finally:
+        sys.dont_write_bytecode = keep
+    serve.Handler.quiet = True
+    try:
+        server = serve.make_server(site, 0)
+    except OSError as why:
+        report.fail(f"the page could not be served on 127.0.0.1: {why.strerror or why}")
+        return
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    browser = None
+    ws = None
+    outcome = {"timed_out": False, "returncode": None}
+    try:
+        profile = folder / "profile"
+        flags = ["--headless=new", f"--user-data-dir={profile}", "--remote-debugging-port=0", "--no-first-run",
+                 "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
+                 "--disable-sync", "--disable-extensions", "--disable-default-apps", "--password-store=basic",
+                 "--use-mock-keychain", "about:blank"]
+        extra = {"start_new_session": True} if sys.platform != "win32" else {"creationflags": subprocess.CREATE_NO_WINDOW}
+        try:
+            browser = subprocess.Popen([exe, *flags], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, **extra)
+        except OSError as why:
+            outcome["start"] = f"it could not be started ({masked(str(why), mask)})"
+        port_file = profile / "DevToolsActivePort"
+        ended = time.monotonic() + 30
+        lines = []
+        while browser is not None and time.monotonic() < ended:
+            if browser.poll() not in (None, 0):
+                break  # a launcher that hands over to another process, as Edge's does, ends with status 0
+            if port_file.is_file():
+                lines = port_file.read_bytes().decode("utf-8", errors="replace").split("\n")
+                if len(lines) >= 2 and lines[0].strip().isdigit() and lines[1].strip():
+                    break
+            time.sleep(0.1)
+        if browser is not None and (len(lines) < 2 or not lines[0].strip().isdigit()):
+            outcome["start"] = (f"it exited with status {browser.returncode} before its DevTools port came"
+                                if browser.poll() is not None else "its DevTools port did not come within 30 s")
+        if "start" not in outcome:
+            ws = f"ws://127.0.0.1:{lines[0].strip()}{lines[1].strip()}"
+            url = f"http://127.0.0.1:{server.server_address[1]}/collect/"
+            command = [node, "--disable-warning=ExperimentalWarning", str(root / WALK), "--root", str(root), "--ws", ws,
+                       "--site", url, "--temp", str(folder)]
+            with open(folder / "walk.out", "wb") as out, open(folder / "walk.err", "wb") as err:
+                driver = subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+                try:
+                    outcome["returncode"] = driver.wait(timeout=ctx.walk_timeout)
+                except subprocess.TimeoutExpired:
+                    outcome["timed_out"] = True
+                    driver.terminate()
+                    try:
+                        driver.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        driver.kill()
+                        driver.wait(timeout=5)
+    finally:
+        left = None
+        if browser is not None:
+            left = stop_browser(browser, ws, node, root, folder.name)
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+        outcome["left"] = left
+    quiet = ("no browser was running" if browser is None else
+             "nothing left running" if outcome["left"] is not None and not outcome["left"][0] else
+             "the processes of this run could not be listed, so it cannot be said that nothing is left running"
+             if outcome["left"] is None else
+             f"processes of this run were still running after the browser's stop, PIDs {outcome['left'][0]}"
+             + (f", and PIDs {outcome['left'][1]} after they were stopped by PID" if outcome["left"][1] else ", stopped by PID"))
+    if "start" in outcome:
+        report.fail(f"the browser did not start: {outcome['start']}; {quiet}")
+        return
+    if browser is None:
+        return
+    if outcome["left"] is None or outcome["left"][0]:
+        report.fail(f"the browser's stop: {quiet}")
+    if outcome["timed_out"]:
+        report.fail(f"the walk did not finish within {ctx.walk_timeout} s; browser pid {browser.pid} stopped, {quiet}")
+        return
+    said = (folder / "walk.out").read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n").split("\n")
+    fails = [line[5:] for line in said if line.startswith("FAIL ")]
+    done = [line.split(" ", 3) for line in said if line.startswith("DONE ")]
+    for line in said:
+        if line.startswith("NOTE "):
+            report.note(masked(line[5:], mask))
+    for line in fails:
+        report.fail(masked(line, mask))
+    if outcome["returncode"] != 0 and not fails:
+        tail = (folder / "walk.err").read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
+        report.fail(f"the walk's driver exited with status {outcome['returncode']} and said no failure: "
+                    f"{masked(collapse(tail), mask)[-400:]}")
+    elif not fails and done:
+        steps, product = done[0][1], done[0][2]
+        report.note(f"{steps} steps walked by keyboard in headless {product}, {time.monotonic() - began:.1f} s, "
+                    f"and nothing left running")
+    elif not fails:
+        report.fail("the walk's driver ended without its last line, so it is not known to have finished")
+
+
 CHECKS = {
     "layout": check_layout,
     "licences": check_licences,
@@ -1305,6 +1660,7 @@ CHECKS = {
     "bench": check_bench,
     "app": check_app,
     "types": check_types,
+    "walk": check_walk,
 }
 
 
@@ -2024,6 +2380,65 @@ def plant_unsafe_integer(root, files, ctx):
     return files
 
 
+PAGE_CODE = "app/src/collect/page.ts"
+
+
+def plant_focus_not_moved(root, files, ctx):
+    edit(root, PAGE_CODE, r"  next\.focus\(\);", "  void next;", within="function focusNext")
+    return files
+
+
+def plant_message_region_removed(root, files, ctx):
+    edit(root, PAGE, r'<div role="status" aria-live="polite">', "<div>", within='id="chips"')
+    return files
+
+
+def plant_message_written_every_render(root, files, ctx):
+    edit(root, PAGE_CODE, r"setText\(parts\.message, view\.message\);", "parts.message.textContent = view.message;",
+         within="function render")
+    return files
+
+
+def plant_storage_line_written_every_render(root, files, ctx):
+    edit(root, PAGE_CODE, r"setHidden\(parts\.storageLine, view\.storageLine === null\);",
+         "parts.storageLine.hidden = view.storageLine === null;", within="function render")
+    edit(root, PAGE_CODE, r"setText\(parts\.storageLine, view\.storageLine \?\? \"\"\);",
+         'parts.storageLine.textContent = view.storageLine ?? "";', within="function render")
+    return files
+
+
+def plant_table_rebuilt_every_reading(root, files, ctx):
+    edit(root, PAGE_CODE, r"const plan = planTable\(shownRows, view\.rows\);",
+         'const plan = { kind: "rebuild" } as ReturnType<typeof planTable>;', within="function renderRows")
+    return files
+
+
+def plant_reading_heading_a_div(root, files, ctx):
+    edit(root, PAGE, r'<h2 class="heard" id="now-h">(.*?)</h2>', r'<div class="heard" id="now-h">\1</div>',
+         within='aria-labelledby="now-h"')
+    return files
+
+
+def plant_heard_class_in_the_flow(root, files, ctx):
+    edit(root, PAGE, r"\.heard \{ position: absolute; ", ".heard { ", within=".heard {")
+    return files
+
+
+def plant_save_line_not_shown(root, files, ctx):
+    edit(root, PAGE_CODE, r"savedName = fileName\(run\);", "savedName = null;", within="parts.save.addEventListener")
+    return files
+
+
+def plant_save_line_never_emptied(root, files, ctx):
+    edit(root, PAGE_CODE, r"    savedName = null;\n  \}\n  refresh\(\);", "  }\n  refresh();", within="collector.subscribe")
+    return files
+
+
+def plant_control_without_a_name(root, files, ctx):
+    edit(root, PAGE, r'(id="unit-f">)Show °F', r"\1", within='id="unit-f"')
+    return files
+
+
 CONTROLS = [
     ("layout", "a folder with no row", plant_unlisted_folder, "folder zz-planted/"),
     ("layout", "a row with no folder", plant_row_without_folder, "row for docs/"),
@@ -2182,6 +2597,20 @@ CONTROLS = [
     ("types", "a parameter property in the app", plant_parameter_property, "error TS1294"),
     ("generated", "a hand-edited fixtures file", plant_hand_edited_fixtures,
      "app/test/generated/fixtures.ts differs from what tools/generate.py makes of protocol/fixtures/"),
+    ("walk", "focus not moved to the next step's button", plant_focus_not_moved, "focus is on"),
+    ("walk", "the message's live region removed", plant_message_region_removed, "the message's live region"),
+    ("walk", "the message written at every render", plant_message_written_every_render, "the message was written"),
+    ("walk", "the storage line written at every render", plant_storage_line_written_every_render,
+     "the storage line was written"),
+    ("walk", "the table rebuilt at every reading", plant_table_rebuilt_every_reading,
+     "the table's earlier rows are not the same elements"),
+    ("walk", "the reading's heading made a div", plant_reading_heading_a_div, "the headings are"),
+    ("walk", "the class that hides the headings left in the page's flow", plant_heard_class_in_the_flow,
+     "the look changes"),
+    ("walk", "the line after Save not shown", plant_save_line_not_shown, "after Save: the line after Save is"),
+    ("walk", "the line after Save never emptied", plant_save_line_never_emptied,
+     "Clear, answered yes: the line after Save is"),
+    ("walk", "a control Tab reaches with no name", plant_control_without_a_name, "which has no name"),
 ]
 
 
@@ -2352,6 +2781,31 @@ def build_bench_fact_on_recording(base, ctx):
     return check_facts(root, walked_files(root), ctx)
 
 
+def build_walk_without_a_browser(base, ctx):
+    """No Chrome or Edge to be found: the walk must be skipped by name, not passed."""
+    root = copy_files(ctx.files, base / "walk-without-a-browser")
+    bare = Context(ctx.reference_root, ctx.git_root)
+    bare.browsers = []
+    return check_walk(root, walked_files(root), bare)
+
+
+def build_walk_with_no_browser_to_start(base, ctx):
+    """A program that is not a browser where the browser should be: the walk must fail, and say that
+    nothing is left running."""
+    root = copy_files(ctx.files, base / "walk-with-no-browser-to-start")
+    odd = Context(ctx.reference_root, ctx.git_root)
+    odd.browsers = [sys.executable]
+    return check_walk(root, walked_files(root), odd)
+
+
+def build_walk_past_its_limit(base, ctx):
+    """A driver that has a second to walk: the check must fail by name, naming the browser it stopped."""
+    root = copy_files(ctx.files, base / "walk-past-its-limit")
+    hurried = Context(ctx.reference_root, ctx.git_root)
+    hurried.walk_timeout = 1
+    return check_walk(root, walked_files(root), hurried)
+
+
 BUILT_CONTROLS = [
     ("generated", "a generator that writes a wrong value consistently", build_generated_mutant, "fail",
      "round trip: usb.vendor_id loads"),
@@ -2385,6 +2839,12 @@ BUILT_CONTROLS = [
      "app/test/memory.test.ts: did not finish within 3 s"),
     ("bench", "a bench test that hangs", build_hanging_bench_test, "fail",
      "tools/bench/test_bench.py: did not finish within 3 s"),
+    ("walk", "no Chrome or Edge to be found", build_walk_without_a_browser, "skip",
+     "no Chrome or Edge at its usual path"),
+    ("walk", "a program that is not a browser where the browser should be", build_walk_with_no_browser_to_start, "fail",
+     "before its DevTools port came; nothing left running"),
+    ("walk", "a walk past its limit", build_walk_past_its_limit, "fail",
+     "the walk did not finish within 1 s; browser pid"),
 ]
 
 

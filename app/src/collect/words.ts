@@ -135,6 +135,14 @@ export const PRACTICE_FILE_NOTE = "PRACTICE RUN: every reading in this file is m
 
 export const SAVE_FIRST = "Save them before you collect another run.";
 
+/**
+ * The line shown after Save, for the file the page handed to the browser. It says no more than the
+ * page knows: the page cannot tell where the browser put the file, or whether it asked first.
+ */
+export function sentToSaveLine(file: string): string {
+  return `Sent to your browser to save: ${file}`;
+}
+
 export const REPLACE_QUESTION =
   "Replace the run kept in this browser? A run you have not saved as a spreadsheet will be lost.";
 export const CLEAR_QUESTION =

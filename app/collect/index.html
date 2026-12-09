@@ -7,8 +7,12 @@
 <meta name="description" content="Collect a run in this browser tab and save it as a spreadsheet: voltage readings from a LabPro with its voltage probe, or made-up practice readings.">
 <!--
   The classroom screen: voltage readings from a LabPro, in Chrome or Edge, with its voltage probe, or made-up practice readings, in degrees. The words that name what is measured (the
-  big reading's label, its section's name, the table's header) follow the run on show, and are set
-  by the script. The LabPro's readings are not checked against anything here: the page does not know
+  big reading's label, the heading that names its section, the table's header) follow the run on
+  show, and are set by the script. Two headings, "What to do next" and the reading's, are heard and
+  not seen (the class .heard), so that a screen reader's user who moves by headings finds them and
+  the look is unchanged. The line after Save (#save-line) is a status region that is in the page
+  from the load, empty and taking no space, so that its words are written into a region already
+  there. The LabPro's readings are not checked against anything here: the page does not know
   one.
   Its code is app/src/collect/, built into app/web/collect/ (app/README.md says how).
   This page loads nothing from another site: no fonts, scripts, styles or images. Its one script
@@ -52,6 +56,7 @@
   .corner label { cursor: pointer; padding: 0.2rem 0.3rem; }
   .corner input { margin-right: 0.35rem; accent-color: var(--accent); }
 
+  .heard { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 0.6rem; padding: 0.7rem 1rem; }
   h2 { font-size: 1rem; margin: 0 0 0.2rem; color: var(--muted); font-weight: 600; }
 
@@ -75,6 +80,7 @@
   progress { width: 12rem; height: 1rem; vertical-align: middle; accent-color: var(--accent); }
   .after { display: flex; flex-direction: column; gap: 0.3rem; align-items: flex-start; }
   .after .btnrow { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; }
+  #save-line:empty { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
 
   .cols { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(15rem, 1fr); gap: 0.8rem; align-items: start; }
   .reading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1.2rem; }
@@ -126,7 +132,8 @@
 
 <main class="wrap">
   <noscript><p class="card msg">This page needs JavaScript, which is turned off in this browser.</p></noscript>
-  <section class="card action" aria-label="What to do next">
+  <section class="card action" aria-labelledby="action-h">
+    <h2 class="heard" id="action-h">What to do next</h2>
     <div>
       <ul class="chips" id="chips" aria-label="What is plugged in"></ul>
       <div role="status" aria-live="polite">
@@ -159,6 +166,7 @@
           <button type="button" class="btn" id="btn-another" hidden>Collect another run</button>
           <button type="button" class="btn" id="btn-clear" hidden>Clear</button>
         </div>
+        <p class="small" id="save-line" role="status"></p>
         <p class="small" id="clear-note" hidden></p>
       </div>
     </div>
@@ -166,7 +174,8 @@
 
   <div class="cols">
     <div>
-      <section class="card" id="now-section" aria-label="The reading now">
+      <section class="card" aria-labelledby="now-h">
+        <h2 class="heard" id="now-h">The reading now</h2>
         <div class="reading">
           <p class="big"><span id="big" role="img" aria-label="no reading yet">– –</span><small id="big-unit"></small></p>
           <div>

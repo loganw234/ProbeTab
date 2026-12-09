@@ -1,12 +1,12 @@
 // The classroom screen's glue to the browser: it copies the view into the page and passes the
-// buttons on to the collector. The logic is in collector.ts, view.ts and labpro.ts, which the tests
-// run on Node. This file is not tested on Node, and most of it has never run. On 2026-11-19 an
-// earlier form of it ran once in a headless Edge, driven over the DevTools protocol by a throwaway
-// script that is not kept: practice, Start, Stop, Save, the °F box, a reload that restored the run,
-// and Clear with a no and a yes (MEASURED). What was added after that, its connection to a LabPro,
-// has run in no browser: the chooser, opening the device, the disconnect event, the prompt before a
-// tab with a run goes, the problem line, the hidden °F box and the switch of the labels to volts.
-// Nor has any of it run on a phone, with a screen reader, on a Chromebook or in a second tab.
+// buttons on to the collector. The logic is in collector.ts, view.ts, table.ts and labpro.ts, which
+// the tests run on Node. This file is not tested on Node. The gate's walk check (tools/walk.mjs)
+// runs the built page in a headless Chromium, Chrome or Edge, by keyboard alone, with practice
+// readings: practice, Start, Stop, Save, the °F box, a reload that restores the run, Clear, Collect
+// another run, and storage that refuses. It reads Chromium's accessibility tree and the live
+// regions, and counts their writes. It does not run: Connect and WebUSB (the chooser, opening the
+// device, the disconnect event, the prompt before a tab with a run goes, the problem line's words
+// and the switch of the labels to volts), a screen reader, a phone, a Chromebook or a second tab.
 
 import { text } from "../protocol/facts.ts";
 import { WebUsbTransport, requestLabPro, type USBDeviceLike, type USBLike } from "../transport/webusb.ts";
@@ -15,12 +15,13 @@ import { fileName, toCsv } from "./csv.ts";
 import { History } from "./history.ts";
 import { channelLabel, connectLabPro } from "./labpro.ts";
 import { PracticeSource } from "./practice.ts";
+import { planTable } from "./table.ts";
 import { viewOf } from "./view.ts";
 import {
   DEFAULT_SETTINGS, EVERY_CHOICES, FOR_CHOICES, NO_CHOICE, NO_WEBUSB, describeError, duration, screenProblem, wontOpen,
 } from "./words.ts";
 import type { ReadingSource } from "./types.ts";
-import type { View } from "./view.ts";
+import type { Row, View } from "./view.ts";
 
 /** What the page needs of a device in navigator.usb's disconnect event. */
 interface UnpluggedDevice {
@@ -70,7 +71,7 @@ const parts = {
   sub: el("sub"),
   pill: el("pill"),
   quantity: el("quantity"),
-  nowSection: el("now-section"),
+  nowHeading: el("now-h"),
   unitBox: el("unit-box"),
   graph: el("graph"),
   graphCaption: el("graph-caption"),
@@ -78,6 +79,7 @@ const parts = {
   tempHeader: el("th-temp"),
   rows: el("rows"),
   storageLine: el("storage-line"),
+  saveLine: el("save-line"),
 };
 const every = el<HTMLSelectElement>("sel-every");
 const length = el<HTMLSelectElement>("sel-for");
@@ -175,6 +177,51 @@ window.addEventListener("beforeunload", (event) => {
   }
 });
 
+/**
+ * A live region is written only when its words change, or it is shown or hidden: a write of the same
+ * words may be spoken again, or may not, which is the browser's and the screen reader's to decide.
+ */
+function setText(node: HTMLElement, words: string): void {
+  if (node.textContent !== words) {
+    node.textContent = words;
+  }
+}
+
+function setHidden(node: HTMLElement, hidden: boolean): void {
+  if (node.hidden !== hidden) {
+    node.hidden = hidden;
+  }
+}
+
+/** The rows on show, newest first: null until the first render builds them, an empty list while the one
+ * row that says there are none is shown. */
+let shownRows: readonly Row[] | null = null;
+
+function rowOf(row: Row): HTMLElement {
+  const tr = document.createElement("tr");
+  if (row.newest) {
+    tr.className = "newest";
+  }
+  for (const value of [row.time, row.value]) {
+    const td = document.createElement("td");
+    td.textContent = value;
+    tr.append(td);
+  }
+  return tr;
+}
+
+/** A reading added is one new row on top, and the rest are left as they are (table.ts). */
+function renderRows(view: View): void {
+  const plan = planTable(shownRows, view.rows);
+  if (plan.kind === "add") {
+    parts.rows.firstElementChild?.classList.remove("newest");
+    parts.rows.prepend(rowOf(plan.row));
+  } else if (plan.kind === "rebuild") {
+    parts.rows.replaceChildren(...(view.emptyRow ? [emptyRow()] : view.rows.map(rowOf)));
+  }
+  shownRows = view.rows;
+}
+
 function render(view: View): void {
   parts.banner.hidden = view.practiceBanner === null;
   parts.banner.textContent = view.practiceBanner ?? "";
@@ -186,17 +233,17 @@ function render(view: View): void {
       return li;
     }),
   );
-  parts.message.textContent = view.message;
+  setText(parts.message, view.message);
   parts.powerBlock.hidden = view.powerLead === null;
   parts.powerLead.textContent = view.powerLead ?? "";
   parts.powerDetail.textContent = view.powerDetail ?? "";
   parts.connectNote.hidden = view.connectNote === null;
   parts.connectNote.textContent = view.connectNote ?? "";
   // Words from the LabPro (a probe's name) are only ever set as text, never as markup.
-  parts.problem.hidden = view.problem === null;
-  parts.problemPlain.textContent = view.problem === null ? "" : view.problem.plain;
-  parts.problemReason.hidden = view.problem === null || view.problem.reason === null;
-  parts.problemReason.textContent = view.problem === null ? "" : view.problem.reason ?? "";
+  setHidden(parts.problem, view.problem === null);
+  setText(parts.problemPlain, view.problem === null ? "" : view.problem.plain);
+  setHidden(parts.problemReason, view.problem === null || view.problem.reason === null);
+  setText(parts.problemReason, view.problem === null ? "" : view.problem.reason ?? "");
   parts.connect.hidden = !view.show.connect;
   parts.connect.disabled = view.connectDisabled;
   parts.practice.hidden = !view.show.practice;
@@ -225,31 +272,17 @@ function render(view: View): void {
   parts.pill.hidden = view.pill === null;
   parts.pill.textContent = view.pill ?? "";
   parts.quantity.textContent = view.quantity;
-  parts.nowSection.setAttribute("aria-label", view.sectionLabel);
+  setText(parts.nowHeading, view.sectionLabel);
   parts.unitBox.hidden = !view.showUnitChoice;
   parts.graph.innerHTML = view.graph;
   parts.graphCaption.textContent = view.graphCaption;
   parts.tableCaption.textContent = view.tableCaption;
   parts.tempHeader.textContent = view.tempHeader;
-  parts.rows.replaceChildren(
-    ...(view.emptyRow
-      ? [emptyRow()]
-      : view.rows.map((row) => {
-          const tr = document.createElement("tr");
-          if (row.newest) {
-            tr.className = "newest";
-          }
-          for (const value of [row.time, row.value]) {
-            const td = document.createElement("td");
-            td.textContent = value;
-            tr.append(td);
-          }
-          return tr;
-        })),
-  );
+  renderRows(view);
   unitF.checked = view.unitF;
-  parts.storageLine.hidden = view.storageLine === null;
-  parts.storageLine.textContent = view.storageLine ?? "";
+  setHidden(parts.storageLine, view.storageLine === null);
+  setText(parts.storageLine, view.storageLine ?? "");
+  setText(parts.saveLine, view.saveLine ?? "");
 }
 
 function emptyRow(): HTMLElement {
@@ -276,6 +309,7 @@ function refresh(): void {
         connecting: collector.connecting,
         problem: collector.problem,
         channel: channelLabel(),
+        savedAs: savedName,
         ...(collector.source === null ? {} : { connectedUnit: collector.source.unit }),
       },
       text("power.supply"),
@@ -289,11 +323,18 @@ function focusNext(): void {
   next.focus();
 }
 
+/** The file the last click on Save handed to the browser, until the step changes. */
+let savedName: string | null = null;
+
 let shownPhase = collector.phase;
 let wasConnecting = false;
 collector.subscribe(() => {
+  const changedStep = collector.phase !== shownPhase;
+  if (changedStep) {
+    savedName = null;
+  }
   refresh();
-  if (collector.phase !== shownPhase) {
+  if (changedStep) {
     shownPhase = collector.phase;
     focusNext();
   } else if (wasConnecting && !collector.connecting) {
@@ -339,6 +380,9 @@ parts.save.addEventListener("click", () => {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  // The page has handed the file to the browser. That is all it knows.
+  savedName = fileName(run);
+  refresh();
 });
 
 refresh();
