@@ -410,7 +410,6 @@ The gate then holds it to the format and to its hash.
 - **On a case-insensitive volume, as macOS's usually is,** an `--out` path that
   spells `protocol/fixtures` in other letters may get past the guard against
   writing among the fixtures (BELIEVED, not run).
-- **Collection with Command 3 and `g` waits for Phase 1.**
 - **The page's server rests on two beliefs:**
   - Chromium counts `127.0.0.1` as a secure origin, which WebUSB needs. It was
     seen once: on 2026-11-25, Chrome 158 on Windows used WebUSB from the page

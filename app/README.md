@@ -365,12 +365,13 @@ here. Those settings, and the domain's DNS records, are the owner's.
   2026-12-02: three runs in volts from a LabPro on a MacBook, through Connect,
   Start, Stop and Save, by the owner's account and the spreadsheets it saved.
   Otherwise it has run on Node, against a scripted device that is the lead's
-  model. Its disconnect event and its prompt have run in no browser, and the
-  page's changes of 2026-12-08 have run with practice readings only.
+  model. No unplug and no closed tab were reported from those runs, so its
+  disconnect event and its prompt have no known run in a browser. The page's
+  changes of 2026-12-08 have run with practice readings only.
   - That the probe's readings are volts is INFERRED from its name and page 76.
     No meter was compared with them. An RP2040's square wave read 2.99 V and
-    -0.01 V on 2026-12-02, the levels the bench script read from it on
-    2026-12-01.
+    -0.01 V on 2026-12-02, close to the 2.97 to 2.99 V and -0.03 to -0.01 V
+    the bench script read from it on 2026-12-01.
   - Real time at an interval above 1 s, and a run longer than about 10 s, have
     no recorded trace: the runs of 2026-12-02 took a reading every second for
     up to a minute, and the screen keeps no trace. The screen's intervals of 5
