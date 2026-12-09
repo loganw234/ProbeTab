@@ -5,7 +5,7 @@
 // up is in the page; no LabPro value from the facts is typed in the page or its code; the page says
 // what it must say.
 //
-// Not held: that the built page runs (page.ts says what has run it, and when).
+// Not held here: that the built page runs. The gate's walk check runs it (page.ts says what it runs).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";

@@ -20,7 +20,8 @@ staged copy differs from the working copy the other checks read.
 Its `bench` check needs pyusb, which lives in `.venv/`;
 [tools/bench/README.md](tools/bench/README.md) says how to make it. Its `types`
 check needs typescript in `app/node_modules/`; [app/README.md](app/README.md)
-says how to install it. Without either, that check is skipped, so
+says how to install it. Its `walk` check needs that typescript and Chrome or
+Edge at its usual path. Without any of these, that check is skipped, so
 `--require-all` fails.
 
 ## The authority

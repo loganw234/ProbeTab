@@ -3,6 +3,10 @@
 - [check.py](check.py) is the gate: the one command that says whether the
   repository still holds together. Its docstring lists the checks and their
   limits.
+- [walk.mjs](walk.mjs) is the gate's `walk` check's driver: it drives the
+  classroom screen by keyboard in a headless Chrome or Edge, over the DevTools
+  protocol, and says where focus is and what the live regions say. The check
+  builds, serves and starts the browser, and runs it; do not run it by hand.
 - [generate.py](generate.py) makes the app's copies of the protocol folder's
   sources: `app/src/generated/labpro-facts.ts` from
   `protocol/labpro-facts.toml`, and `app/test/generated/fixtures.ts` from

@@ -136,7 +136,9 @@ page runs a build of them, which tsc makes (see [The bench page](#the-bench-page
     is timed by the LabPro's own count (the running sum of each sample's k,
     times the interval), never by when it arrived. That the probe's readings
     are volts is INFERRED from its name and page 76, until the owner's bench
-    run measures it. Its code has run only on Node, against a scripted device.
+    run measures it. Its LabPro code has run only on Node, against a scripted
+    device. Its practice path has run in a headless Chrome and Edge, by
+    keyboard, in the gate's `walk` check (below).
   - Its code is in [src/collect/](src/collect/), and it loads its built
     modules from `web/collect/`:
   - [labpro.ts](src/collect/labpro.ts) is the LabPro source: Connect, and a run
@@ -187,13 +189,35 @@ page runs a build of them, which tsc makes (see [The bench page](#the-bench-page
     holds the two additions to `collection.ts` and the name reader. `collect-page.test.ts` imports the mockup test's
     finder of references to other sites, so the mockup's tests run in its
     process too.
+  - **The keyboard walk.** The gate's `walk` check ([tools/walk.mjs](../tools/walk.mjs))
+    builds this screen, serves it as the live site lays it out, and drives it
+    by keyboard alone in a headless Chrome or Edge over the DevTools protocol,
+    with practice readings: practice, Start, Stop, Save, the °F box, a reload
+    that restores the run, Clear, Collect another run, and storage that
+    refuses. At each step it checks where focus is, that each control Tab
+    reaches is shown (it has a box, and is not hidden, transparent or clipped
+    away) and named in Chromium's accessibility tree, and what the
+    live regions say. It needs Chrome or Edge at its usual path, or it is
+    skipped. It does not run Connect or WebUSB, and it is not a screen reader:
+    what a screen reader says is known only from a listen. The check's
+    docstring in [tools/check.py](../tools/check.py) says what it holds and
+    cannot see.
+  - For a screen reader, the page keeps each live region (the message, the
+    problem, the line about storage, and the line after Save) unwritten
+    unless its words change; "What to do next" and the reading have headings
+    that are heard and not seen; Save leaves a line naming the file handed to
+    the browser (it cannot say where the browser put it); and the table gains
+    a row at the top at each reading, with its other rows left as they are
+    ([table.ts](src/collect/table.ts) chooses between that and a rebuild).
+    [collect-access.test.ts](test/collect-access.test.ts) holds what Node can
+    of this; the walk holds the rest.
 
 ## Running the tests
 
 The tests need only Node with type stripping, which Node 22.19 has by default.
 From the repository's root:
 
-    node --test app/test/memory.test.ts app/test/status.test.ts app/test/webusb.test.ts app/test/bench.test.ts app/test/collection.test.ts app/test/rehearsal.test.ts app/test/collect-data.test.ts app/test/collect-history.test.ts app/test/collect-labpro.test.ts app/test/collect-run.test.ts app/test/collect-view.test.ts app/test/collect-page.test.ts
+    node --test app/test/memory.test.ts app/test/status.test.ts app/test/webusb.test.ts app/test/bench.test.ts app/test/collection.test.ts app/test/rehearsal.test.ts app/test/collect-data.test.ts app/test/collect-history.test.ts app/test/collect-labpro.test.ts app/test/collect-run.test.ts app/test/collect-view.test.ts app/test/collect-page.test.ts app/test/collect-access.test.ts
 
 The gate's `app` check runs each `app/test/*.test.ts` alone, in a node process
 of its own, and requires node's summary from each. A file that holds no tests,
