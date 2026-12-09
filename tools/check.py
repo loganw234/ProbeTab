@@ -255,7 +255,10 @@ The checks, by name, each with what it cannot see:
                - a fresh load: the headings in Chromium's accessibility tree,
                  in order with their levels (ProbeTab, What to do next, the
                  reading's, Graph, Table); Tab all the way round, each control
-                 shown and named in the tree; each live region (the message,
+                 shown (it has a box, is not display: none or visibility:
+                 hidden, is not transparent through itself or an ancestor, and
+                 a hit test at its centre reaches it, so a clip that cuts it
+                 away is found) and named in the tree; each live region (the message,
                  the line about storage, the problem, the line after Save) a
                  live region in the page and, while shown, live in the tree,
                  with its words; the look: the buttons, message, graph and
@@ -294,7 +297,9 @@ The checks, by name, each with what it cannot see:
              (terminate and kill, and taskkill with its children on Windows, its
              session on macOS), then a read-only listing of the processes
              whose command line holds this run's own folder name: any left
-             after 5 s fails, naming its PID, and is stopped by that PID. The
+             after 5 s is stopped by its PID (the check says so in a note, as
+             Edge's browser, whose launcher has gone, may need), and any that
+             is still running after that fails, naming its PID. The
              driver has 120 s, or the Context's walk_timeout, and past it the
              check fails by name. Output shows the repository and the temporary
              folder as <repo> and <temp>.
@@ -302,6 +307,9 @@ The checks, by name, each with what it cannot see:
                - the walk reads Chromium's accessibility tree, not speech: no
                  screen reader runs, and what one says is known only from a
                  listen;
+               - "shown" is not colour contrast: text in the colour of its
+                 background, or a control another element covers outside
+                 its centre, is not found;
                - one engine, Chromium, headless; practice readings only; the
                  problem line's words are never shown, since only a LabPro
                  makes a problem;
@@ -1425,7 +1433,10 @@ def listing_of(folder_name):
 def kill_by_pid(pid):
     """Stops this process by its PID, and on Windows the processes it started."""
     if sys.platform == "win32":
-        subprocess.run([TASKKILL, "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=30)
+        try:
+            subprocess.run([TASKKILL, "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            pass  # the listing that follows says whether it is still running
     else:
         try:
             os.kill(pid, signal.SIGKILL)
@@ -1437,9 +1448,9 @@ def stop_browser(browser, ws, node, root, folder_name):
     """Stops the browser this check started, by its handle, and says what was left. The DevTools
     Browser.close first, then up to 5 s for the process to end, then its own handle: terminate and kill,
     and on Windows taskkill on its PID with its children, on macOS its session. Then a listing of the
-    processes that carry this run's folder, for 5 s, and each one left is stopped by its PID. Returns
-    (the PIDs the listing found left after the stop, the PIDs still running after they were stopped), or
-    None when the listing could not be made."""
+    processes that carry this run's folder, for 5 s (Edge's launcher is gone by then, so its browser is
+    followed only by this listing), and each one still there is stopped by its PID. Returns (the PIDs that
+    needed a stop by PID, the PIDs still running after it), or None when the listing could not be made."""
     if ws is not None and node:
         try:
             subprocess.run([node, "--disable-warning=ExperimentalWarning", str(root / WALK), "--close", ws],
@@ -1577,10 +1588,12 @@ def walk_in_browser(root, node, exe, folder, site, ctx, report, mask, began):
         while browser is not None and time.monotonic() < ended:
             if browser.poll() not in (None, 0):
                 break  # a launcher that hands over to another process, as Edge's does, ends with status 0
-            if port_file.is_file():
-                lines = port_file.read_bytes().decode("utf-8", errors="replace").split("\n")
-                if len(lines) >= 2 and lines[0].strip().isdigit() and lines[1].strip():
-                    break
+            try:
+                lines = port_file.read_bytes().decode("utf-8", errors="replace").split("\n") if port_file.is_file() else []
+            except OSError:
+                lines = []  # the browser may be writing it: not yet, and look again
+            if len(lines) >= 2 and lines[0].strip().isdigit() and lines[1].strip():
+                break
             time.sleep(0.1)
         if browser is not None and (len(lines) < 2 or not lines[0].strip().isdigit()):
             outcome["start"] = (f"it exited with status {browser.returncode} before its DevTools port came"
@@ -1590,39 +1603,53 @@ def walk_in_browser(root, node, exe, folder, site, ctx, report, mask, began):
             url = f"http://127.0.0.1:{server.server_address[1]}/collect/"
             command = [node, "--disable-warning=ExperimentalWarning", str(root / WALK), "--root", str(root), "--ws", ws,
                        "--site", url, "--temp", str(folder)]
-            with open(folder / "walk.out", "wb") as out, open(folder / "walk.err", "wb") as err:
-                driver = subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL, stdout=out, stderr=err)
-                try:
-                    outcome["returncode"] = driver.wait(timeout=ctx.walk_timeout)
-                except subprocess.TimeoutExpired:
-                    outcome["timed_out"] = True
-                    driver.terminate()
+            try:
+                with open(folder / "walk.out", "wb") as out, open(folder / "walk.err", "wb") as err:
+                    driver = subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL, stdout=out, stderr=err)
                     try:
-                        driver.wait(timeout=5)
+                        outcome["returncode"] = driver.wait(timeout=ctx.walk_timeout)
                     except subprocess.TimeoutExpired:
-                        driver.kill()
-                        driver.wait(timeout=5)
+                        outcome["timed_out"] = True
+                        driver.terminate()
+                        try:
+                            driver.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            driver.kill()
+                            driver.wait(timeout=5)
+            except OSError as why:
+                outcome["driver"] = masked(str(why), mask)
     finally:
         left = None
-        if browser is not None:
-            left = stop_browser(browser, ws, node, root, folder.name)
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
+        try:
+            if browser is not None:
+                left = stop_browser(browser, ws, node, root, folder.name)
+        except (OSError, subprocess.SubprocessError) as why:
+            outcome["stop_error"] = masked(str(why), mask)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
         outcome["left"] = left
+    left = outcome["left"]
     quiet = ("no browser was running" if browser is None else
-             "nothing left running" if outcome["left"] is not None and not outcome["left"][0] else
              "the processes of this run could not be listed, so it cannot be said that nothing is left running"
-             if outcome["left"] is None else
-             f"processes of this run were still running after the browser's stop, PIDs {outcome['left'][0]}"
-             + (f", and PIDs {outcome['left'][1]} after they were stopped by PID" if outcome["left"][1] else ", stopped by PID"))
+             if left is None else
+             f"processes of this run were still running after their stop by PID, PIDs {left[1]}" if left[1] else
+             "nothing left running")
+    if left is not None and left[0] and not left[1]:
+        report.note(f"processes {left[0]} of the browser needed a stop by PID after Browser.close")
     if "start" in outcome:
         report.fail(f"the browser did not start: {outcome['start']}; {quiet}")
         return
     if browser is None:
         return
-    if outcome["left"] is None or outcome["left"][0]:
+    if "stop_error" in outcome:
+        report.fail(f"the browser's stop did not complete: {outcome['stop_error']}; {quiet}")
+    elif left is None or left[1]:
         report.fail(f"the browser's stop: {quiet}")
+    if "driver" in outcome:
+        report.fail(f"the walk's driver could not be started: {outcome['driver']}; {quiet}")
+        return
     if outcome["timed_out"]:
         report.fail(f"the walk did not finish within {ctx.walk_timeout} s; browser pid {browser.pid} stopped, {quiet}")
         return
@@ -2434,6 +2461,12 @@ def plant_save_line_never_emptied(root, files, ctx):
     return files
 
 
+def plant_control_not_shown(root, files, ctx):
+    edit(root, PAGE, r"\[hidden\] \{ display: none !important; \}",
+         "[hidden] { display: none !important; }\n  #btn-practice { opacity: 0; }", within="[hidden] {")
+    return files
+
+
 def plant_control_without_a_name(root, files, ctx):
     edit(root, PAGE, r'(id="unit-f">)Show °F', r"\1", within='id="unit-f"')
     return files
@@ -2611,6 +2644,7 @@ CONTROLS = [
     ("walk", "the line after Save never emptied", plant_save_line_never_emptied,
      "Clear, answered yes: the line after Save is"),
     ("walk", "a control Tab reaches with no name", plant_control_without_a_name, "which has no name"),
+    ("walk", "a control Tab reaches that is not shown", plant_control_not_shown, "which is not shown"),
 ]
 
 

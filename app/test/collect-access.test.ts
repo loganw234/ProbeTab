@@ -86,6 +86,14 @@ test("anything more than one reading added rebuilds the rows", () => {
   assert.deepEqual(planTable(rowsFor(3), unmarked), { kind: "rebuild" }, "the newest mark moved without a row added");
 });
 
+test("a row is added only when it is the newest, and the row that was newest is no longer", () => {
+  // The view always marks the top row newest, so a plan from other rows must not add them.
+  assert.deepEqual(planTable(rowsFor(1), [row(1), row(0)]), { kind: "rebuild" }, "the top row is not marked newest");
+  // The row that was newest is still marked: adding the new one on top would leave two marked.
+  assert.deepEqual(planTable(rowsFor(1), [row(1, true), row(0, true)]), { kind: "rebuild" }, "the old mark stays");
+  assert.deepEqual(planTable(rowsFor(2), [row(2, true), row(1, true), row(0)]), { kind: "rebuild" }, "the old mark stays");
+});
+
 test("the page has the two headings, heard and not seen, and the Save line's region from the load", () => {
   assert.match(html, /<h2 class="heard" id="action-h">What to do next<\/h2>/);
   assert.match(html, /<h2 class="heard" id="now-h">The reading now<\/h2>/);

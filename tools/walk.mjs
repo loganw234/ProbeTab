@@ -508,7 +508,10 @@ async function startRun(step, readingsWanted) {
   await reach(step, "btn-start");
   await enter(step);
   await expectFocus(step, "btn-stop");
-  await waitFor(`document.getElementById('message').textContent !== ''`, 2000);
+  if (!(await waitFor(`document.getElementById('message').textContent !== ''`, 8000))) {
+    fail(`${step}: the message was still empty 8 s after Start`);
+    throw new Halt();
+  }
   await resetWrites();
   await sleep(100);
   const have = await rowCount();
@@ -551,7 +554,11 @@ async function freshLoad() {
   for (let i = 0; i < 14; i++) {
     await press("Tab");
     const here = await ev(`(() => { const a = document.activeElement; const r = a.getBoundingClientRect();
-      return { name: ${FOCUS.trim()}, shown: a.checkVisibility({ visibilityProperty: true }) && r.width > 0 && r.height > 0 }; })()`);
+      const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      // Shown: not display:none, not visibility:hidden, not transparent (itself or an ancestor), with a box,
+      // and a hit test at the box's centre reaches it, so that a clip that cuts it away is found too.
+      return { name: ${FOCUS.trim()}, shown: a.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+        && r.width > 0 && r.height > 0 && hit !== null && a.contains(hit) }; })()`);
     if (here.name === "BODY" || stops.some((s) => s.name === here.name)) {
       break;
     }
@@ -604,13 +611,17 @@ async function start() {
   await reach(step, "btn-start");
   await enter(step);
   await expectFocus(step, "btn-stop");
-  await waitFor(`document.querySelectorAll('#rows tr').length >= 1`, 3000);
+  if (!(await waitFor(`document.querySelectorAll('#rows tr').length >= 1 && !document.querySelector('#rows tr.empty')`, 8000))) {
+    fail(`${step}: no reading came within 8 s of Start`);
+    throw new Halt();
+  }
   const { view: view0 } = await checkView(step, { phase: "collecting", run: KEPT });
   await checkRegions(step, { message: view0.message, save: "" });
   // From here, the writes are counted, and the rows are tagged.
   await resetWrites();
-  await ev(`document.querySelectorAll('#rows tr').forEach((tr, i) => { tr.__walk = 'row' + i; })`);
-  const before = await rowCount();
+  // The rows are tagged and counted in one evaluation, so that a reading cannot come between the two.
+  const before = await ev(`(() => { const rows = [...document.querySelectorAll('#rows tr')];
+    rows.forEach((tr, i) => { tr.__walk = 'row' + i; }); return rows.length; })()`);
   const got = await waitFor(`document.querySelectorAll('#rows tr').length >= ${before + 2}`, 8000);
   if (!got) {
     fail(`${step}: fewer than 2 more readings came within 8 s`);

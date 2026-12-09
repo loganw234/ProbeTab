@@ -195,7 +195,8 @@ page runs a build of them, which tsc makes (see [The bench page](#the-bench-page
     with practice readings: practice, Start, Stop, Save, the °F box, a reload
     that restores the run, Clear, Collect another run, and storage that
     refuses. At each step it checks where focus is, that each control Tab
-    reaches is shown and named in Chromium's accessibility tree, and what the
+    reaches is shown (it has a box, and is not hidden, transparent or clipped
+    away) and named in Chromium's accessibility tree, and what the
     live regions say. It needs Chrome or Edge at its usual path, or it is
     skipped. It does not run Connect or WebUSB, and it is not a screen reader:
     what a screen reader says is known only from a listen. The check's
